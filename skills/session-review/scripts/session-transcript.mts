@@ -15,7 +15,7 @@
  * transcripts. The branch walk mirrors pi: the leaf is the last entry in the file, parents are followed to
  * the root, and compaction plus `context_edit` semantics follow pi's documented context building.
  *
- * Usage: node session-transcript.mts [options]   (see --help)
+ * Usage: ./session-transcript [options]   (see --help)
  */
 
 import fs from "node:fs";
@@ -220,7 +220,7 @@ export interface SelectedCompaction {
     rank: number;
 }
 
-const USAGE = `usage: node session-transcript.mts [options]
+const USAGE = `usage: session-transcript [options]
 
 Find and read a pi session. Without --sessions or --session, reads the current session ($PI_SESSION_FILE).
 

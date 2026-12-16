@@ -30,27 +30,27 @@ Commands below are relative to this skill's directory; run them from there, or p
 reported when loading this skill.
 
 ```bash
-node scripts/session-transcript.mts [options]
+./scripts/session-transcript [options]
 ```
 
 Start with reconnaissance. Never `cat` or `jq` a session into context: files reach tens of megabytes, and the
 whole point is to spend tokens only on the span that matters.
 
-| You want                                                              | Command                                                                                     |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Which sessions and child runs exist                                   | `node scripts/session-transcript.mts --sessions` (add `--all`, `--since 2h`, `--limit 30`)  |
-| Where a phrase, file, or command appears                              | `node scripts/session-transcript.mts --search "KEEP_SANDBOX_IMAGES"`                        |
-| A file name only in tool calls or results                             | `... --search "image-retention.ts" --in tools`                                              |
-| A regex, or a case-sensitive match                                    | `... --search "P[1-4] " --regex` / `... --search "REVIEW.md" --case-sensitive`              |
-| A per-turn digest instead of the whole transcript                     | `node scripts/session-transcript.mts --overview`                                            |
-| What was compacted, newest first, with the raw span each fold dropped | `node scripts/session-transcript.mts --compactions`                                         |
-| One fold only, by newest-first rank or entry id                       | `... --compaction 2` or `... --compaction a883a8f5`                                         |
-| What the model still has now (latest summary + retained tail)         | `node scripts/session-transcript.mts --context`                                             |
-| Turn index with start/end entry ids, tool and error counts            | `node scripts/session-transcript.mts --list`                                                |
-| A chat window                                                         | `node scripts/session-transcript.mts --last 5`                                              |
-| A time window                                                         | `node scripts/session-transcript.mts --since 2h` or `--since 2026-10-22 --until 2026-10-22` |
-| A span between two entries                                            | `node scripts/session-transcript.mts --from <id> --to <id>`                                 |
-| Arguments/results the one-line call cannot carry                      | add `--tools full`                                                                          |
+| You want                                                              | Command                                                                              |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Which sessions and child runs exist                                   | `./scripts/session-transcript --sessions` (add `--all`, `--since 2h`, `--limit 30`)  |
+| Where a phrase, file, or command appears                              | `./scripts/session-transcript --search "KEEP_SANDBOX_IMAGES"`                        |
+| A file name only in tool calls or results                             | `... --search "image-retention.ts" --in tools`                                       |
+| A regex, or a case-sensitive match                                    | `... --search "P[1-4] " --regex` / `... --search "REVIEW.md" --case-sensitive`       |
+| A per-turn digest instead of the whole transcript                     | `./scripts/session-transcript --overview`                                            |
+| What was compacted, newest first, with the raw span each fold dropped | `./scripts/session-transcript --compactions`                                         |
+| One fold only, by newest-first rank or entry id                       | `... --compaction 2` or `... --compaction a883a8f5`                                  |
+| What the model still has now (latest summary + retained tail)         | `./scripts/session-transcript --context`                                             |
+| Turn index with start/end entry ids, tool and error counts            | `./scripts/session-transcript --list`                                                |
+| A chat window                                                         | `./scripts/session-transcript --last 5`                                              |
+| A time window                                                         | `./scripts/session-transcript --since 2h` or `--since 2026-10-22 --until 2026-10-22` |
+| A span between two entries                                            | `./scripts/session-transcript --from <id> --to <id>`                                 |
+| Arguments/results the one-line call cannot carry                      | add `--tools full`                                                                   |
 
 ## Review loop
 

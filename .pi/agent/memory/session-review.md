@@ -15,12 +15,19 @@ change in `src/index.ts`.
 
 - `SKILL.md` carries the workflow (discover with `--sessions`, locate with `--search`, digest with
   `--overview`, then `--compactions` → `--context` → raw window).
-- `scripts/session-transcript.mts` is dependency-free, reads raw JSONL, and runs with plain `node`
-  (pi's engine floor, Node >=22.19, strips types by default). Tests are
-  `test/skills/session-review/session-transcript.test.ts` and import the script directly.
+- `scripts/session-transcript` is the entrypoint `SKILL.md` documents: a POSIX `sh` launcher that picks the
+  interpreter (`$PI_NODE`, then `/opt/pi/node`, then `node` at 22.19+), and
+  `scripts/session-transcript.mts` is dependency-free, reads raw JSONL, and strips types by default. Tests are
+  `test/skills/session-review/session-transcript.test.ts` and import the `.mts` directly.
 
 ## Invariants
 
+- **A sandbox image's `node` is not pi's `node`.** `node` on `PATH` in a container is whatever the base image
+  ships, which can be older than pi's own floor (`engines: >=22.19`), and the failure it produces ("unknown
+  file extension") does not name the cause. `/opt/pi/node` is the runtime pi-coder verified at build time, so
+  skill docs name the launcher rather than an interpreter, and the launcher prefers `$PI_NODE` and
+  `/opt/pi/node` over `PATH`. Never hardcode `/opt/pi/node` in model-facing docs: it does not exist on a host,
+  on macOS/Windows, or in a `PI_SANDBOX_IMAGE` container.
 - **Raw JSONL is deliberate, not `SessionManager`.** That keeps the script zero-dependency and lets the same
   code read parent sessions and delegated child transcripts under `<agent-dir>/pi-coder/agent-sessions/<encoded-cwd>/<runId>/`.
   `/stats` (see `stats-command.md`) made the same raw-JSONL choice for the same portability reason.
