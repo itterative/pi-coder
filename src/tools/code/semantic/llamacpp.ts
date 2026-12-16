@@ -165,6 +165,10 @@ export interface VulkanDevice {
  * The shape is `  Vulkan0: AMD Radeon Graphics (RADV GFX1201) (16304 MiB, 3471 MiB free)`, one line per device below
  * `Available devices:`. Free memory is parsed because it is what breaks a tie on a multi-GPU machine, where the first
  * device in the list is usually the integrated one.
+ *
+ * Only `VulkanN` rows are kept: a binary can also report devices from another backend loaded from the environment
+ * (`ROCm0`, `CUDA0`), and `-dev` accepts those names too. Pinning one would run the Vulkan server on that backend while
+ * pretending it was a Vulkan device.
  */
 export function parseVulkanDevices(text: string): VulkanDevice[] {
     const from = text.indexOf("Available devices:");
@@ -176,7 +180,7 @@ export function parseVulkanDevices(text: string): VulkanDevice[] {
     const devices: VulkanDevice[] = [];
 
     for (const line of text.slice(from).split("\n").slice(1)) {
-        const match = /^\s*([A-Za-z]+\d+):\s*(.+?)\s*$/.exec(line);
+        const match = /^\s*(Vulkan\d+):\s*(.+?)\s*$/i.exec(line);
 
         if (match === null) {
             continue;

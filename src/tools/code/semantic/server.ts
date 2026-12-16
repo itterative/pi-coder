@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
+import path from "node:path";
 
 import { modelProfile } from "./profiles";
 
@@ -33,7 +34,8 @@ export interface ServerOptions {
      * Without it, `-ngl` offloads to every visible device and the default `--split-mode layer` splits the model's
      * layers across them — on a two-GPU machine that pipelines a 640 MB embedding model over PCIe, which is slower than
      * a single card and slower than the CPU. `--split-mode none` alone would use the *main* GPU, which is device 0 and
-     * may be the integrated one, so both are set: one named device, no splitting.
+     * may be the integrated one, so both are set: one named device, no splitting. When absent and `gpuLayers` is zero,
+     * the server is pinned to the CPU with `-dev none`.
      */
     deviceId?: string;
     threads?: number;
@@ -64,6 +66,51 @@ async function freePort(): Promise<number> {
     await new Promise<void>((resolve) => probe.close(() => resolve()));
 
     return typeof address === "object" && address !== null ? address.port : 0;
+}
+
+/**
+ * Device flags for the server.
+ *
+ * `-ngl 0` alone does not keep a Vulkan build on the CPU: llama.cpp still selects a GPU device, opens its backend, and
+ * builds the context with it. `-dev none` is llama.cpp's documented "don't offload" value and drops the GPU backend
+ * entirely. (`-dev CPU` is not a device name; llama-server rejects it as invalid.)
+ */
+function deviceArgs(options: ServerOptions): string[] {
+    if (options.deviceId !== undefined) {
+        return ["-dev", options.deviceId, "-sm", "none"];
+    }
+
+    if (options.gpuLayers <= 0) {
+        return ["-dev", "none"];
+    }
+
+    return [];
+}
+
+/**
+ * Environment for the child.
+ *
+ * A release bundle relies on `RUNPATH=$ORIGIN` to load the libraries beside its executable, but an inherited
+ * `LD_LIBRARY_PATH` takes precedence. On a machine with another llama.cpp build on that path, the CPU bundle loads
+ * that build's GPU backends instead: even `-dev none` then maps `libggml-hip.so` and opens `/dev/kfd`. Drop the
+ * variable when the binary is a bundle (it ships a `libggml-base.so` beside the executable) and keep it for a
+ * replacement binary, which may need it to find its own libraries.
+ */
+function spawnEnv(binary: string): NodeJS.ProcessEnv | undefined {
+    const beside = path.dirname(binary);
+    const bundled =
+        fs.existsSync(path.join(beside, "libggml-base.so")) ||
+        fs.existsSync(path.join(beside, "libggml-base.so.1"));
+
+    if (!bundled) {
+        return undefined;
+    }
+
+    const env = { ...process.env };
+
+    delete env.LD_LIBRARY_PATH;
+
+    return env;
 }
 
 function threadCount(): number {
@@ -155,10 +202,13 @@ export async function startEmbedServer(options: ServerOptions): Promise<EmbedSer
         "--port",
         String(port),
         "--no-webui",
-        ...(options.deviceId === undefined ? [] : ["-dev", options.deviceId, "-sm", "none"]),
+        ...deviceArgs(options),
     ];
 
-    const child: ChildProcess = spawn(options.binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child: ChildProcess = spawn(options.binary, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: spawnEnv(options.binary),
+    });
     let log = "";
     let disposed = false;
     let failure: Error | undefined;

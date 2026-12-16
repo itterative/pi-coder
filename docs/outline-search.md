@@ -115,7 +115,15 @@ stays in RAM.
   visible device, and the default `--split-mode layer` splits the model's layers across them — so on a two-GPU machine a
   640 MB embedding model is pipelined over PCIe and ends up slower than one card and slower than the CPU. The device is
   the one with the most free VRAM, not the first in the list, because the first is usually the integrated GPU;
-  `PI_CODER_OUTLINE_VULKAN_DEVICE=Vulkan1` names one explicitly.
+  `PI_CODER_OUTLINE_VULKAN_DEVICE=Vulkan1` names one explicitly. Only `VulkanN` rows from `--list-devices` are candidates,
+  so a `ROCm0` or `CUDA0` row from another loaded backend is never pinned.
+- **A CPU server is pinned to the CPU** (`-dev none -ngl 0`). `-ngl 0` alone still selects a GPU device and builds the
+  context with its backend, so the GPU is touched despite zero offloaded layers. `-dev CPU` is not a valid llama.cpp
+  device name; `none` is the documented value that disables offloading.
+- **The bundle is spawned without `LD_LIBRARY_PATH`.** That variable overrides the release's `RUNPATH=$ORIGIN`, so a
+  host llama.cpp build on it would be loaded instead of the bundled libraries — the CPU bundle then maps
+  `libggml-hip.so` and opens `/dev/kfd` even with `-dev none`. Replacement binaries keep the environment, since they may
+  need it to find their own libraries.
 - A Vulkan server that cannot start — VRAM already taken, a driver upgraded mid-session — is retried on the CPU bundle
   for that build, with one stderr line saying so. A machine whose VRAM is in use is a normal state, not a failure.
 - Mixing backends is safe: CPU and Vulkan vectors for the same text score cosine 0.9994–0.9998 (same weights, different

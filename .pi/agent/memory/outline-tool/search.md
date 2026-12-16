@@ -165,11 +165,15 @@ llama.cpp has no in-process binding worth shipping and its server speaks OpenAI'
 supported interface, not a workaround. **Device selection is a probe**: the Vulkan bundle is unpacked and asked
 `--list-devices`; llvmpipe/swiftshader-only falls back to the CPU bundle
 (`PI_CODER_OUTLINE_LLAMA_SERVER` replaces the binary for tests, keeping the requested device). A GPU server is always
-pinned to **one** device — `-dev <id> -sm none`, the id taken from the listing by most free VRAM or from
-`PI_CODER_OUTLINE_VULKAN_DEVICE`. Leaving it unpinned makes llama.cpp offload to every visible device and split layers
-across them (`--split-mode layer`), which on a multi-GPU machine pipelines the 640 MB model over PCIe and is *slower*
-than a single card. Only linux-x64 has a measured bundle, so other
-platforms are BM25-only — the ONNX path's wasm fallback is gone and cannot come back (llama.cpp has no wasm build).
+pinned to **one** Vulkan device — `-dev VulkanN -sm none`, the id taken from the listing's `VulkanN` rows (non-Vulkan
+rows such as `ROCm0` are ignored) by most free VRAM or from `PI_CODER_OUTLINE_VULKAN_DEVICE`. Leaving it unpinned
+makes llama.cpp offload to every visible device and split layers across them (`--split-mode layer`), which on a
+multi-GPU machine pipelines the 640 MB model over PCIe and is *slower* than a single card. A CPU server is pinned with
+`-dev none -ngl 0`: `-ngl 0` alone still selects a GPU device and builds the context with its backend, and `-dev CPU`
+is not a valid device name. Bundled binaries are spawned without `LD_LIBRARY_PATH` because it overrides the release's
+`RUNPATH=$ORIGIN`: a host llama.cpp build there would load its GPU backends, mapping `libggml-hip.so` and opening
+`/dev/kfd` even under `-dev none`. Replacement binaries keep the environment. Only linux-x64 has a measured bundle, so other platforms are BM25-only — the ONNX path's
+wasm fallback is gone and cannot come back (llama.cpp has no wasm build).
 
 Consequences that shaped the rest: the model loads **once** instead of once per worker, so a build no longer
 multiplies resident memory; the server **serialises** requests, so concurrency is queue depth, and a CPU build keeps

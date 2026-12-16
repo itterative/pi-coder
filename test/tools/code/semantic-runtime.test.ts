@@ -291,6 +291,7 @@ describe("profiles", () => {
 
 const DEVICE_LIST = `WARNING: radv is not a conformant Vulkan implementation, testing use only.
 Available devices:
+  ROCm0: AMD Radeon RX 9070 (16304 MiB, 15900 MiB free)
   Vulkan0: AMD Radeon Graphics (RADV GFX1201) (16304 MiB, 1200 MiB free)
   Vulkan1: NVIDIA GeForce RTX 4090 (24564 MiB, 22110 MiB free)
   Vulkan2: llvmpipe (LLVM 15.0.7, 256 bits) (16304 MiB, 15000 MiB free)
@@ -310,6 +311,13 @@ describe("vulkan devices", () => {
 
     it("returns nothing when the binary listed no devices", () => {
         expect(parseVulkanDevices("no vulkan support compiled in")).toEqual([]);
+    });
+
+    it("ignores non-Vulkan backends even when they are the only rows", () => {
+        const listing =
+            "Available devices:\n  ROCm0: AMD Radeon RX 9070 (16304 MiB, 15900 MiB free)\n";
+
+        expect(parseVulkanDevices(listing)).toEqual([]);
     });
 
     it("picks the gpu with the most free memory, not the first one", () => {
@@ -568,7 +576,7 @@ describe("the embedding runtime", () => {
         }
     });
 
-    it("leaves the cpu server unpinned", async () => {
+    it("pins the cpu server to the cpu so -ngl 0 cannot touch a gpu", async () => {
         process.env.PI_CODER_OUTLINE_QUERY_DEVICE = "cpu";
         resetLlamaDevice();
 
@@ -577,9 +585,66 @@ describe("the embedding runtime", () => {
         try {
             await runtime.embedQuery("a query");
 
-            expect(double.startArgs()[0]).not.toContain("-dev");
+            const args = double.startArgs()[0] ?? [];
+
+            // `-ngl 0` alone still selects a GPU device; `-dev none` removes it from the backend list.
+            expect(args[args.indexOf("-dev") + 1]).toBe("none");
+            expect(args[args.indexOf("-ngl") + 1]).toBe("0");
+            expect(args.filter((arg) => arg === "-dev")).toHaveLength(1);
+            expect(args).not.toContain("-sm");
         } finally {
             runtime.dispose();
+        }
+    });
+
+    it("drops an inherited LD_LIBRARY_PATH for a bundled release", async () => {
+        const previous = process.env.LD_LIBRARY_PATH;
+        const marker = path.join(double.dir, "libggml-base.so");
+
+        fs.writeFileSync(marker, "");
+        process.env.LD_LIBRARY_PATH = "/host/gpu-libs";
+        process.env.PI_CODER_OUTLINE_QUERY_DEVICE = "cpu";
+        resetLlamaDevice();
+
+        const runtime = createEmbedRuntime({ modelDir: double.dir });
+
+        try {
+            await runtime.embedQuery("a query");
+
+            expect(double.startLdLibraryPaths()[0]).toBeNull();
+        } finally {
+            runtime.dispose();
+            fs.rmSync(marker, { force: true });
+
+            if (previous === undefined) {
+                delete process.env.LD_LIBRARY_PATH;
+            } else {
+                process.env.LD_LIBRARY_PATH = previous;
+            }
+        }
+    });
+
+    it("keeps LD_LIBRARY_PATH for a replacement binary that may need it", async () => {
+        const previous = process.env.LD_LIBRARY_PATH;
+
+        process.env.LD_LIBRARY_PATH = "/custom/llama-libs";
+        process.env.PI_CODER_OUTLINE_QUERY_DEVICE = "cpu";
+        resetLlamaDevice();
+
+        const runtime = createEmbedRuntime({ modelDir: double.dir });
+
+        try {
+            await runtime.embedQuery("a query");
+
+            expect(double.startLdLibraryPaths()[0]).toBe("/custom/llama-libs");
+        } finally {
+            runtime.dispose();
+
+            if (previous === undefined) {
+                delete process.env.LD_LIBRARY_PATH;
+            } else {
+                process.env.LD_LIBRARY_PATH = previous;
+            }
         }
     });
 

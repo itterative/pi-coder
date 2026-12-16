@@ -21,7 +21,10 @@ const log = process.env.FAKE_LLAMA_LOG;
 
 // A start line makes "how many servers did this run spawn" observable, which is what the transient-GPU rule is about.
 if (log !== undefined) {
-    fs.appendFileSync(log, JSON.stringify({ start: true, args }) + "\\n");
+    fs.appendFileSync(
+        log,
+        JSON.stringify({ start: true, args, ldLibraryPath: process.env.LD_LIBRARY_PATH ?? null }) + "\\n",
+    );
 }
 
 if (process.env.FAKE_LLAMA_FAIL_START === "1") {
@@ -116,6 +119,8 @@ export interface LlamaDouble {
     lines(): string[];
     /** Argument vector of each server start, in order, for asserting on flags like `-dev`. */
     startArgs(): string[][];
+    /** `LD_LIBRARY_PATH` seen by each server start, or `null` when it was absent. */
+    startLdLibraryPaths(): Array<string | null>;
     dir: string;
     cleanup(): void;
 }
@@ -157,6 +162,15 @@ export function createLlamaDouble(options: { dir?: string } = {}): LlamaDouble {
                 .map((line) => JSON.parse(line) as { start?: boolean; args?: string[] })
                 .filter((entry) => entry.start === true)
                 .map((entry) => entry.args ?? []);
+        },
+        startLdLibraryPaths(): Array<string | null> {
+            return this.lines()
+                .map(
+                    (line) =>
+                        JSON.parse(line) as { start?: boolean; ldLibraryPath?: string | null },
+                )
+                .filter((entry) => entry.start === true)
+                .map((entry) => entry.ldLibraryPath ?? null);
         },
         served(): string[] {
             if (!fs.existsSync(log)) {
