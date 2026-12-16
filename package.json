@@ -5,6 +5,9 @@
     "author": {
         "name": "itterative"
     },
+    "bin": {
+        "outline": "./bin/outline"
+    },
     "homepage": "https://github.com/itterative/pi-bash-sandbox",
     "pi": {
         "extensions": [

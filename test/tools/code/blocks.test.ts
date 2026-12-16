@@ -202,7 +202,7 @@ describe("outline blocks", () => {
         const barrel = await runDigest(source(), { action: "digest", path: "src/barrel.ts" });
 
         expect(script.text).toContain(
-            '# no declarations · 1 top-level call site · outline(action="flow", path="src/entry.ts") lists them',
+            '# no declarations · 1 top-level call site · outline flow src/entry.ts lists them',
         );
         expect(barrel.text).toContain(
             "# no declarations · no top-level statements (a re-export, a comment, or a file the parser could not read)",

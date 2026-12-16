@@ -117,7 +117,7 @@ export async function runFlow(
             text: [
                 header(query, label, []),
                 target.pattern === undefined ? "# no supported files" : "# no files match",
-                '# next: outline(action="digest", path=.) lists the files this path resolves to',
+                "# next: outline digest . lists the files this path resolves to",
                 filter ?? "",
                 discovery.truncated ? discoveryCapNote() : "",
             ]
@@ -171,7 +171,7 @@ export async function runFlow(
                     query.length === 0
                         ? undefined
                         : "# scope: query selects scopes by name; digest lists them",
-                    '# next: outline(action="digest", path=...) lists what the file declares and what each scope is called',
+                    "# next: outline digest <path> lists what the file declares and what each scope is called",
                     filter,
                     discovery.truncated ? discoveryCapNote() : "",
                 ],

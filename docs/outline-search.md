@@ -186,6 +186,10 @@ stays in RAM.
 
 ### Build
 
+The first search of a session used to offer the downloads through a dialog. A command cannot own a modal — the
+shell that started `outline search` is waiting on it, and the decision belongs to a turn — so the search answers
+lexically and appends the hint (`# semantic: /outline on downloads …`). `/outline on` is the only opt-in.
+
 `/outline build <path>` parses the target first, counts what the index is missing (no model needed), and prices
 it before spending anything: declarations ÷ concurrency × ~0.45 s, a deliberate underestimate of a Vulkan device and
 a fair estimate for a CPU one. A build over `BUILD_CONFIRM_THRESHOLD` (200) declarations, or one that still needs the

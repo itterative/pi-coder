@@ -73,7 +73,7 @@ export async function runShow(
 
     if (requested.length === 0) {
         return {
-            text: '# show needs at least one symbol, e.g. outline(action="show", query="Socket::connect")',
+            text: '# show needs at least one symbol, e.g. outline show "Socket::connect"',
             files: 0,
             parseErrors: 0,
             truncated: false,
@@ -1018,7 +1018,7 @@ function notFound(
     scopeNote?: string,
 ): string {
     const next =
-        '# next: outline(action="digest", path=...) to see the available declarations, or outline(action="usages", ...) for references';
+        "# next: outline digest <path> to see the available declarations, or outline usages <symbol> for references";
 
     return bodyThenFooter(
         [`# not found: ${requested.join(", ")} in ${scopeLabel(scope)}`],

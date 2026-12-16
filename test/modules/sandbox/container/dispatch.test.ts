@@ -1,5 +1,8 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -271,6 +274,28 @@ describe("container dispatcher", () => {
         const result = await harness.result(9);
 
         expect(result.result?.exitCode).toBe(0);
+    });
+
+    it("joins PI_CODER_BIN_DIR to the image's PATH", async () => {
+        const bin = fs.mkdtempSync(path.join(os.tmpdir(), "pi-coder-bin-"));
+        const command = path.join(bin, "pi-coder-probe");
+
+        fs.writeFileSync(command, "#!/bin/sh\necho from-pi-coder-bin\n", { mode: 0o755 });
+
+        try {
+            const harness = startDispatcher();
+
+            // The image supplies PATH and the host cannot know it, so the extension names the directory and
+            // this side joins it. Without the join the command is not found and the sandbox loses the CLI.
+            harness.exec(1, "pi-coder-probe", { env: { PI_CODER_BIN_DIR: bin } });
+
+            const result = await harness.result(1);
+
+            expect(result.result?.exitCode).toBe(0);
+            expect(harness.output).toContain("from-pi-coder-bin");
+        } finally {
+            fs.rmSync(bin, { recursive: true, force: true });
+        }
     });
 
     it("answers ping with its running count", async () => {

@@ -1,19 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import registerCodeTool from "../../../src/tools/code";
-import { createPiStub, stubContext } from "../../helpers/pi-stub";
+import { callOutline } from "../../helpers/outline-call";
+import { stubContext } from "../../helpers/pi-stub";
 
-/** The merged `kind` slot and the pattern rejection are answered by the tool before any action runs. */
+/** The merged `kind` slot is answered by dispatch before any action runs. */
 async function callTool(params: Record<string, unknown>): Promise<string> {
-    const stub = createPiStub();
+    const result = await callOutline(stubContext({ cwd: process.cwd() }), params);
 
-    registerCodeTool(stub.pi);
-
-    const result = await stub
-        .requireTool("outline")
-        .execute("call-1", params, undefined, undefined, stubContext({ cwd: process.cwd() }));
-
-    return result.content[0]?.type === "text" ? result.content[0].text : "";
+    return result.text;
 }
 
 describe("outline merged kind parameter", () => {

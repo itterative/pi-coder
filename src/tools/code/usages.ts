@@ -25,6 +25,7 @@ import { DEFAULT_CHAR_LIMIT } from "./languages";
 import { loadParsedFiles } from "./load";
 import { adapterForLanguage, type CallSiteSpec } from "./adapters";
 import { withinLine, withinResolution, withinScope } from "./scope";
+import { outlineCommand } from "./hints";
 import type { CodeSource } from "./source";
 import { CallTiming } from "./timing";
 import { parseSyntax } from "./tree-sitter";
@@ -125,7 +126,7 @@ export async function runUsages(
 
     if (requested.length === 0) {
         return {
-            text: '# usages needs at least one symbol, e.g. outline(action="usages", query="Socket::connect")',
+            text: '# usages needs at least one symbol, e.g. outline usages "Socket::connect"',
             files: 0,
             parseErrors: 0,
             truncated: false,
@@ -653,7 +654,7 @@ function widenNote(scope: string, query: string): string | undefined {
         return undefined;
     }
 
-    return `# next: outline(action="usages", path=".", query="${query}") searches the whole tree`;
+    return `# next: ${outlineCommand({ action: "usages", path: ".", query })} searches the whole tree`;
 }
 
 function renderSection(

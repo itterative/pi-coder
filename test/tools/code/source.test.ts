@@ -13,8 +13,8 @@ import {
 } from "../../../src/tools/code/source";
 import { runDigest } from "../../../src/tools/code/digest";
 import { clearCodeCache } from "../../../src/tools/code/load";
-import { createPiStub, stubContext } from "../../helpers/pi-stub";
-import registerCodeTool from "../../../src/tools/code";
+import { stubContext } from "../../helpers/pi-stub";
+import { callOutline } from "../../helpers/outline-call";
 
 const tempDirectories: string[] = [];
 
@@ -262,8 +262,8 @@ describe("container code source", () => {
     });
 });
 
-describe("outline tool registration", () => {
-    it("registers the outline tool and executes a digest against the local view", async () => {
+describe("outline dispatch", () => {
+    it("executes a digest against the local view", async () => {
         const root = tempProject();
 
         write(
@@ -272,45 +272,16 @@ describe("outline tool registration", () => {
             `namespace net {\nclass Socket {\npublic:\n  bool connect(const Address& addr);\n};\n}\n`,
         );
 
-        const stub = createPiStub();
+        const result = await callOutline(stubContext({ cwd: root }), {
+            action: "digest",
+            path: "src",
+        });
 
-        registerCodeTool(stub.pi);
-
-        const tool = stub.requireTool("outline");
-        const result = await tool.execute(
-            "call-1",
-            { action: "digest", path: "src" },
-            undefined,
-            undefined,
-            stubContext({ cwd: root }),
-        );
-
-        expect(tool.definition.label).toBe("Outline");
-        expect(tool.definition.description).toContain("C++");
-        expect(tool.definition.description).not.toContain("Type::method(const X&)");
-
-        const schema = JSON.stringify(tool.definition.parameters);
-
-        expect(schema).toContain('"enum":["digest","search","show","usages","deps","flow"]');
-        // A confirmation call should be able to buy one signature without paying for a whole page.
-        expect(schema).toContain('"minimum":200');
-        expect(tool.definition.description).toContain("path:start-end");
-        expect(schema).toContain('"offset"');
-        expect(schema).toContain('"limit"');
-        expect(schema).not.toContain('"maxMatches"');
-        expect(schema).not.toContain("anyOf");
-        const content = result.content[0];
-
-        expect(content?.type).toBe("text");
-
-        if (content?.type === "text") {
-            expect(content.text).toContain("class Socket");
-        }
-
+        expect(result.text).toContain("class Socket");
         expect(result.details).toMatchObject({ action: "digest", source: "local" });
     });
 
-    it("dispatches a declaration search through the registered tool", async () => {
+    it("dispatches a declaration search", async () => {
         const root = tempProject();
 
         write(
@@ -319,27 +290,14 @@ describe("outline tool registration", () => {
             `namespace net {\nclass Socket {\npublic:\n  bool connect();\n};\n}\n`,
         );
 
-        const stub = createPiStub();
+        const result = await callOutline(stubContext({ cwd: root }), {
+            action: "search",
+            path: "src",
+            query: "Sock",
+        });
 
-        registerCodeTool(stub.pi);
-
-        const result = await stub
-            .requireTool("outline")
-            .execute(
-                "call-2",
-                { action: "search", path: "src", query: "Sock" },
-                undefined,
-                undefined,
-                stubContext({ cwd: root }),
-            );
-
-        expect(result.content[0]?.type).toBe("text");
-
-        if (result.content[0]?.type === "text") {
-            expect(result.content[0].text).toContain("net::Socket");
-            expect(result.content[0].text).toContain("# search");
-        }
-
+        expect(result.text).toContain("net::Socket");
+        expect(result.text).toContain("# search");
         expect(result.details).toMatchObject({ action: "search", matches: 1 });
     });
 

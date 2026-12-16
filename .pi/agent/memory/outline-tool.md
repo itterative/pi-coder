@@ -6,18 +6,32 @@ priority: 7
 keep_updated: true
 ---
 
-# `outline` tool
+# `outline` command
 
 `digest` maps a file or directory, `search` finds declarations by partial name, `show` returns exact source for
 named declarations, `usages` lists syntactic occurrences, `deps` reports one file's imports and dependents, and
 `flow` lists the call sites of a file or scope by scope. Test suites and routes are visible because a `block` kind
 covers a statement-level call with a literal name and a callback body.
-Registered from `src/index.ts`; design notes: `src/tools/code/README.md`.
+
+It is a **shell command**, not a tool: the engine stays in the extension process and `bin/outline` is a thin
+client over a unix socket in the state root (`outline-tool/surface.md`). Registered from `src/index.ts` as
+`registerOutline`; design notes: `src/tools/code/README.md`.
 
 ## Invariants
 
+- **The engine is not per call.** `bin/outline` only parses argv and speaks the socket protocol; starting a fresh
+  engine costs about a second before it answers, and it would lose the parse cache and the embedding runtime. No
+  cold in-process fallback exists — with no endpoint the command exits 3 and says so.
+- **Requests are confined twice.** The sandbox heuristic checks the command's path operands like any read
+  (`sandbox/commands.md`), and the server refuses a `cwd` outside the roots it serves; the engine then confines
+  every file it opens. The server never prompts, so semantic search without consent answers lexically plus the
+  `/outline on` hint.
+- **Hints are runnable commands.** Every `# next:`/`# deeper:` line is built by `hints.ts` (`outlineCommand`), with
+  shell quoting and the action as a subcommand; a tool-call-shaped hint is not runnable and is the bug that shape
+  replaced.
 - **One filesystem view.** All I/O goes through `CodeSource` (`source.ts`): a container session reads through its
-  own `fs`/`spawn`, never host `fs`, and the source is chosen per call (`outline-tool/internals.md`).
+  own `fs`/`spawn`, never host `fs`, and the source is chosen per call from the request's `cwd`
+  (`outline-tool/internals.md`).
 - **No persistent index.** Parsed files live in a disposable cache, so a changed file drops its hits and usage
   index with it; eviction only costs a reparse (`outline-tool/internals.md`).
 - **One registry, one IR.** Ten languages share a single adapter registry and a single `Declaration` IR, so
@@ -39,6 +53,8 @@ including `[huge]` files, the directory map, and heading matching: `outline-tool
 
 ## Targeted references
 
+- `outline-tool/surface.md` — the command, the socket protocol, discovery env, sandbox `PATH`/confinement, and the
+  server's root set.
 - `outline-tool/actions.md` — per-action output semantics: detail modes, the directory map, heading and comma
   matching, one-row-per-line `usages`, offset cuts, narrowing filters, and the guide's routing rules.
 - `outline-tool/blocks-and-flow.md` — the `block` kind (the literal-plus-callback discriminator, what it rejects, and

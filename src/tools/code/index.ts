@@ -2,37 +2,18 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { CancellableLoader, type AutocompleteItem } from "@earendil-works/pi-tui";
 import fs from "node:fs";
 import path from "node:path";
-import { Type } from "typebox";
 
 import type { ContainerState } from "../../modules/sandbox/container/state";
-import { contributeToolGuide } from "../../common/prompt-section";
+import { isToolDeclared, setPromptSection } from "../../common/prompt-section";
 import sandboxConfig from "../../common/config";
 import { getUserMemoryDirectory } from "../../common/constants";
 import { fileRootsForOperation } from "../../modules/sandbox/file-roots";
 import { outlineGuidePrompt } from "./prompt";
-import { discoverFiles, parsePathTarget } from "./discovery";
-import { runDeps } from "./deps";
-import { runDigest } from "./digest";
-import { runFlow } from "./flow";
-import { DEFAULT_CHAR_LIMIT, MIN_CHAR_LIMIT } from "./languages";
+import { discoverFiles } from "./discovery";
 import { loadParsedFiles } from "./load";
-import { renderOutlineCall, renderOutlineResult } from "./render";
-import { runSearch } from "./search";
 import { artifactBytes, ensureArtifacts, artifactsPresent } from "./semantic/artifacts";
-import {
-    effectiveSemanticMode,
-    readConsent,
-    semanticMode,
-    semanticRoot,
-    writeConsent,
-} from "./semantic/config";
-import {
-    buildIndex,
-    countEmbeddings,
-    createSemanticSearch,
-    ensureIndexMetadata,
-    takeEmbedNotice,
-} from "./semantic";
+import { effectiveSemanticMode, readConsent, semanticRoot, writeConsent } from "./semantic/config";
+import { buildIndex, countEmbeddings, ensureIndexMetadata } from "./semantic";
 import { idleRefresh } from "./semantic/idle-refresh";
 import { projectRoots, refreshOnce, scanRoot } from "./semantic/refresh";
 import { buildConcurrency, refreshConcurrency } from "./semantic/runtime";
@@ -46,173 +27,27 @@ import {
 } from "./semantic/llamacpp";
 import { modelProfile, PROFILES } from "./semantic/profiles";
 import { readManifest } from "./semantic/store";
-import type { SemanticSearch } from "./semantic/types";
-import { runShow } from "./show";
+import { OUTLINE_STATUS_KEY } from "./endpoint";
+import { startOutlineServer, type OutlineEndpoint } from "./server";
 import { createCodeSource, type CodeReadRoots, type CodeSource } from "./source";
-import { CallTiming } from "./timing";
-import {
-    DECLARATION_KINDS,
-    USAGE_KINDS,
-    isDeclarationKind,
-    isUsageKind,
-    type CodeAction,
-    type CodeActionResult,
-    type CodeDetail,
-    type CodeToolParams,
-    type KindFilter,
-} from "./types";
-import { runUsages } from "./usages";
 
 /**
- * `outline` — structural navigation without reading whole files.
+ * `outline` — structural navigation without reading whole files, served to a command.
  *
- * The model-facing surface is deliberately one tool with six questions: `digest` to orient in a module,
- * `search` to find declarations by partial name, doc comment, or literal body text, `show` to extract a named
- * declaration, `usages` to find syntactic occurrences, `deps` for one file's imports and dependents, and `flow` for
- * the call sites of one file or scope. Every filesystem read goes through `CodeSource`, so a container session
- * answers from the same view as `bash` and `read`.
+ * The engine answers six questions: `digest` to orient in a module, `search` to find declarations by partial
+ * name, doc comment, or literal body text, `show` to extract a named declaration, `usages` to find syntactic
+ * occurrences, `deps` for one file's imports and dependents, and `flow` for the call sites of one file or
+ * scope. It runs in this process — the parse cache and the embedding runtime live here — and `bin/outline`
+ * is the thin client a sandboxed shell runs: one unix socket in the state root, one JSON line each way.
+ * Every filesystem read still goes through `CodeSource`, so a container session answers from the same view
+ * as `bash` and `read`.
  */
-export default function registerCodeTool(pi: ExtensionAPI, container?: ContainerState): void {
-    pi.registerTool({
-        name: "outline",
-        label: "Outline",
-        description:
-            "Inspect code structure without reading whole files. Covers C/C++/HIP, JavaScript/TypeScript " +
-            "(JSX/TSX), Java, C#, Go, Rust, Python, PHP, Ruby, and Markdown headings; anything else is " +
-            "skipped. Output is character-limited: a cut result ends with a `# next:` line naming what is " +
-            "left and the call that continues it, and every header carries `path:start-end`, so a large " +
-            "body costs one `read offset=start limit=n`.",
-        promptSnippet:
-            "Map code before reading: digest a file (declarations, test suites, scripts), search names/docs/body " +
-            "text, show a body, flow its calls, find usages. Prefer over rg/read.",
-        parameters: Type.Object({
-            action: Type.Unsafe<CodeAction>({
-                type: "string",
-                enum: ["digest", "search", "show", "usages", "deps", "flow"],
-                description:
-                    "digest maps a file or directory; search finds declarations by name, doc text, or literal body text, with a typo fallback; show extracts named symbols and pairs headers with definitions; usages lists syntactic occurrences; deps lists one file's imports and the files that import it; flow lists the call sites of a file or scope, grouped by the scope they belong to",
-            }),
-            path: Type.Optional(
-                Type.String({
-                    description:
-                        "File, directory, or rg-style glob pattern to inspect, relative to the working directory " +
-                        "(defaults to the working directory). A pattern with `/` is anchored (`*` is one level, " +
-                        "`**` crosses directories); without `/` it matches the file name at any depth. deps takes " +
-                        "a literal file.",
-                }),
-            ),
-            query: Type.Optional(
-                Type.String({
-                    description:
-                        'search: the phrase, e.g. "plan" or "CallList::execute". Multiple words match doc text ' +
-                        'and frontmatter in any order; quote them ("page table") to require adjacency. show/usages: ' +
-                        'one or more symbols separated by top-level commas, e.g. "net::Socket::connect, Socket"; ' +
-                        "append parameter types to select an overload.",
-                }),
-            ),
-            detail: Type.Optional(
-                Type.Unsafe<CodeDetail>({
-                    type: "string",
-                    enum: ["signatures", "full"],
-                    description:
-                        "digest/show only: digest signatures lists top-level declarations and full also lists members " +
-                        "(digest never renders bodies); show full returns bodies and signatures returns declaration lines. " +
-                        "Defaults: signatures for digest, full for functions and signatures for containers in show.",
-                }),
-            ),
-            limit: Type.Optional(
-                Type.Number({
-                    description:
-                        `Maximum result size in characters (default ${DEFAULT_CHAR_LIMIT}); ` +
-                        `at least ${MIN_CHAR_LIMIT}, which is enough for one signature`,
-                    minimum: MIN_CHAR_LIMIT,
-                    maximum: 1_000_000,
-                }),
-            ),
-            kind: Type.Optional(
-                Type.Unsafe<KindFilter>({
-                    type: "string",
-                    enum: [...DECLARATION_KINDS, ...USAGE_KINDS],
-                    description:
-                        "usages: def, call, or ref. digest/search: a declaration kind such as function, class, " +
-                        "method, heading, or frontmatter.",
-                }),
-            ),
-            within: Type.Optional(
-                Type.String({
-                    description:
-                        'search/usages only: limit the scan to one file\'s direct imports (`within="src/x.ts"`) or its direct importers (`within="dependents:src/x.ts"`). The anchor is relative to the literal prefix of `path`, and a cwd-relative path that only resolves there is accepted and reported; the anchor is always included, and the pattern still bounds the tree.',
-                }),
-            ),
-            offset: Type.Optional(
-                Type.Number({
-                    description:
-                        "Offset for continuing a result cut by the limit (default 0); the previous page names it in # next. A rendered-line offset for digest, search, usages, flow, and deps; a source line for show, so the note can be passed to read as-is.",
-                    minimum: 0,
-                    maximum: 1_000_000,
-                }),
-            ),
-        }),
-        renderCall: renderOutlineCall,
-        renderResult: renderOutlineResult,
-        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-            const limit = Math.max(MIN_CHAR_LIMIT, params.limit ?? DEFAULT_CHAR_LIMIT);
-            const effective: CodeToolParams = {
-                action: params.action as CodeAction,
-                path: params.path,
-                query: params.query,
-                detail: params.detail,
-                limit,
-                offset: Math.max(0, Math.floor(params.offset ?? 0)),
-                kind: params.kind,
-                within: params.within,
-            };
-            const fallbackPath = params.path ?? ".";
-
-            try {
-                const timing = new CallTiming();
-                const source = await timing.measure("source", () =>
-                    createCodeSource(ctx, container, codeReadRoots),
-                );
-                const semantic =
-                    params.action === "search"
-                        ? await timing.measure("semantic", () => prepareSemantic(ctx))
-                        : undefined;
-                const result = await dispatchAction(source, effective, signal, semantic, timing);
-                const notice = takeEmbedNotice();
-
-                if (notice !== undefined) {
-                    ctx.ui.notify(notice, "warning");
-                }
-
-                return {
-                    content: [{ type: "text", text: result.text }],
-                    details: result.details,
-                } satisfies {
-                    content: Array<{ type: "text"; text: string }>;
-                    details: CodeActionResult["details"];
-                };
-            } catch (error) {
-                return {
-                    content: [
-                        {
-                            type: "text" as const,
-                            text: failureText(params, error),
-                        },
-                    ],
-                    details: {
-                        action: params.action as CodeAction,
-                        path: fallbackPath,
-                        source: container?.active === true ? "container" : "local",
-                        files: 0,
-                    } satisfies CodeActionResult["details"],
-                };
-            }
-        },
-    });
-
+export default function registerOutline(pi: ExtensionAPI, container?: ContainerState): void {
     pi.on("before_agent_start", (event) => {
-        contributeToolGuide(event.systemPromptOptions, "outline", outlineGuidePrompt());
+        // The engine is a command now, so its guide rides with `bash` rather than with a tool of its own.
+        if (isToolDeclared(event.systemPromptOptions, "bash")) {
+            setPromptSection(event.systemPromptOptions, "outline_guide", outlineGuidePrompt());
+        }
     });
 
     // An idle refresh, so drift is caught while nothing waits on it: at session start (immediately, so the first
@@ -230,7 +65,22 @@ export default function registerCodeTool(pi: ExtensionAPI, container?: Container
         },
     });
 
+    let endpoint: OutlineEndpoint | undefined;
+    const serve = async (ctx: ExtensionContext): Promise<void> => {
+        if (endpoint !== undefined) {
+            return;
+        }
+
+        try {
+            endpoint = await startOutlineServer({ ctx, container, readRoots: codeReadRoots });
+        } catch (error) {
+            ctx.ui.notify(`outline: the command is unavailable (${messageOf(error)})`, "warning");
+        }
+    };
+
     pi.on("session_start", (_event, ctx) => {
+        // The `outline` command is served from this process, so the socket comes up with the session.
+        void serve(ctx);
         void refresh.run(ctx);
     });
     pi.on("agent_settled", (_event, ctx) => {
@@ -244,13 +94,17 @@ export default function registerCodeTool(pi: ExtensionAPI, container?: Container
     });
     pi.on("session_shutdown", () => {
         refresh.stop();
+        const closing = endpoint;
+        endpoint = undefined;
+        void closing?.close();
     });
 
     pi.registerCommand("outline", {
         description: "Outline search: semantic status, opt-in, index build, and purge",
         getArgumentCompletions: (prefix: string): AutocompleteItem[] =>
             completeOutlineArguments(prefix),
-        handler: (args, ctx) => handleOutlineCommand(args, ctx, container),
+        handler: (args, ctx) =>
+            handleOutlineCommand(args, ctx, container, () => endpoint?.socketPath),
     });
 }
 
@@ -334,153 +188,6 @@ async function backgroundRefresh(
     }
 }
 
-async function dispatchAction(
-    source: Awaited<ReturnType<typeof createCodeSource>>,
-    params: CodeToolParams,
-    signal: AbortSignal | undefined,
-    semantic: SemanticSearch | undefined,
-    timing: CallTiming,
-): Promise<CodeActionResult> {
-    const result = await runAction(source, params, signal, semantic, timing);
-
-    // Taken here so the timings cover the action itself; assembling the details costs microseconds.
-    return { text: result.text, details: { ...result.details, timing: timing.snapshot() } };
-}
-
-async function runAction(
-    source: Awaited<ReturnType<typeof createCodeSource>>,
-    params: CodeToolParams,
-    signal: AbortSignal | undefined,
-    semantic: SemanticSearch | undefined,
-    timing: CallTiming,
-): Promise<CodeActionResult> {
-    const base = {
-        action: params.action,
-        path: params.path ?? ".",
-        source: source.kind,
-    };
-
-    if (params.within !== undefined && params.action !== "search" && params.action !== "usages") {
-        return {
-            text: `# within applies to search and usages, not ${params.action}`,
-            details: { ...base, files: 0 },
-        };
-    }
-
-    const kindProblem = kindMismatch(params.action, params.kind);
-
-    if (kindProblem !== undefined) {
-        return { text: kindProblem, details: { ...base, files: 0 } };
-    }
-
-    switch (params.action) {
-        case "digest": {
-            const result = await runDigest(source, params, signal, timing);
-
-            return {
-                text: result.text,
-                details: {
-                    ...base,
-                    files: result.files,
-                    parseErrors: result.parseErrors,
-                    truncated: result.truncated,
-                },
-            };
-        }
-        case "search": {
-            const result = await runSearch(source, params, signal, semantic, timing);
-
-            return {
-                text: result.text,
-                details: {
-                    ...base,
-                    files: result.files,
-                    matches: result.matches,
-                    parseErrors: result.parseErrors,
-                    truncated: result.truncated,
-                },
-            };
-        }
-        case "show": {
-            const result = await runShow(source, params, signal, timing);
-
-            return {
-                text: result.text,
-                details: {
-                    ...base,
-                    files: result.files,
-                    matches: result.matches,
-                    parseErrors: result.parseErrors,
-                    truncated: result.truncated,
-                },
-            };
-        }
-        case "usages": {
-            const result = await runUsages(source, params, signal, timing);
-
-            return {
-                text: result.text,
-                details: {
-                    ...base,
-                    files: result.files,
-                    matches: result.matches,
-                    parseErrors: result.parseErrors,
-                    truncated: result.truncated,
-                },
-            };
-        }
-        case "deps": {
-            const result = await runDeps(source, params, signal, timing);
-
-            return {
-                text: result.text,
-                details: {
-                    ...base,
-                    files: result.files,
-                    matches: result.matches,
-                    parseErrors: result.parseErrors,
-                    truncated: result.truncated,
-                },
-            };
-        }
-        case "flow": {
-            const result = await runFlow(source, params, signal, timing);
-
-            return {
-                text: result.text,
-                details: {
-                    ...base,
-                    files: result.files,
-                    matches: result.matches,
-                    parseErrors: result.parseErrors,
-                    truncated: result.truncated,
-                },
-            };
-        }
-    }
-}
-
-/** A `kind` value must match the action's axis: the two value sets do not overlap. */
-function kindMismatch(action: CodeAction, kind: KindFilter | undefined): string | undefined {
-    if (kind === undefined) {
-        return undefined;
-    }
-
-    if (action === "usages") {
-        return isUsageKind(kind)
-            ? undefined
-            : `# kind=${kind} is a declaration kind; usages takes def, call, or ref`;
-    }
-
-    if (action === "digest" || action === "search") {
-        return isDeclarationKind(kind)
-            ? undefined
-            : `# kind=${kind} is a usage kind; ${action} takes declaration kinds like function or heading`;
-    }
-
-    return `# kind applies to digest, search, and usages, not ${action}`;
-}
-
 /**
  * Where `outline` may read, beyond the working directory.
  *
@@ -497,111 +204,8 @@ const codeReadRoots: CodeReadRoots = () => [
 
 /** Download size, computed rather than written down: it changes with the model and with the runtime archives. */
 const SEMANTIC_MEGABYTES = Math.round(artifactBytes() / 1_048_576);
-const SEMANTIC_HINT = `# semantic: /outline on downloads a ~${SEMANTIC_MEGABYTES} MB model once and ranks by meaning`;
-/** Footer status entry shared by background downloads and refreshes; one line, cleared when idle. */
-const OUTLINE_STATUS_KEY = "outline";
 
-/** One consent prompt per session at most: "not now" is per session, "never" persists. */
-let askedThisSession = false;
 let downloading: Promise<void> | undefined;
-/** A failed or oversized refresh would otherwise repeat the same notice on every search. */
-let staleNoticedAt = 0;
-
-/** Which semantic channel this call may use, after config and consent are read. */
-async function prepareSemantic(ctx: ExtensionContext): Promise<SemanticSearch | undefined> {
-    const root = semanticRoot();
-
-    await maybeAskSemantics(ctx, root);
-
-    const state = readConsent(root);
-    const { mode } = effectiveSemanticMode(process.env, state);
-
-    if (mode === "off") {
-        return undefined;
-    }
-
-    return createSemanticSearch({
-        mode,
-        modelDir: root,
-        hint: mode === "hybrid" || state.consent === "never" ? undefined : SEMANTIC_HINT,
-        onStale: ({ missing, refreshing, initial }) => {
-            const count = `${missing} vector${missing === 1 ? "" : "s"}`;
-
-            if (refreshing) {
-                ctx.ui.setStatus(
-                    OUTLINE_STATUS_KEY,
-                    initial === true
-                        ? `outline: indexing ${count}`
-                        : `outline: refreshing ${count}`,
-                );
-            }
-
-            if (Date.now() - staleNoticedAt < 60_000) {
-                return;
-            }
-
-            staleNoticedAt = Date.now();
-            ctx.ui.notify(
-                refreshing
-                    ? initial === true
-                        ? `outline semantic: indexing ${count} for this path in the background`
-                        : `outline semantic: refreshing ${count} in the background`
-                    : `outline semantic: ${count} are not indexed; /outline build <path>`,
-                "info",
-            );
-        },
-        onRefreshDone: () => {
-            ctx.ui.setStatus(OUTLINE_STATUS_KEY, undefined);
-        },
-    });
-}
-
-/**
- * Offer the embedding channel once, at the first search of a session.
- *
- * It is a real dialog rather than a line in the tool output because enabling it spends hundreds of MB of the user's
- * bandwidth and disk; a silent offer would make that decision for them. A "not now" answer is session-local
- * and asked again next session, while "don't ask again" is written to the state file.
- */
-async function maybeAskSemantics(ctx: ExtensionContext, root: string): Promise<void> {
-    if (ctx.hasUI !== true || askedThisSession) {
-        return;
-    }
-
-    if ((process.env.PI_CODER_OUTLINE_SEMANTIC ?? "").trim().length > 0) {
-        return;
-    }
-
-    if (readConsent(root).consent !== "unset" || semanticMode() === "off") {
-        return;
-    }
-
-    askedThisSession = true;
-
-    const megabytes = Math.round(artifactBytes() / 1_048_576);
-    let choice: string | undefined;
-
-    try {
-        choice = await ctx.ui.select("Semantic search", [
-            `Enable (≈${megabytes} MB, CPU)`,
-            "Not now",
-            "Don't ask again",
-        ]);
-    } catch {
-        return;
-    }
-
-    if (choice?.startsWith("Enable")) {
-        writeConsent({ consent: "enabled", modelId: modelProfile().id }, root);
-        startArtifactDownload(ctx, root);
-
-        return;
-    }
-
-    if (choice === "Don't ask again") {
-        writeConsent({ consent: "never", modelId: modelProfile().id }, root);
-    }
-}
 
 /** Download the runtime and model in the background; lexical search keeps working meanwhile. */
 function startArtifactDownload(ctx: ExtensionContext, root: string): void {
@@ -635,6 +239,7 @@ async function handleOutlineCommand(
     args: string,
     ctx: ExtensionContext,
     container: ContainerState | undefined,
+    endpoint: () => string | undefined,
 ): Promise<void> {
     const { sub, target } = parseOutlineArgs(args);
     const root = semanticRoot();
@@ -690,6 +295,7 @@ async function handleOutlineCommand(
             `artifacts: ${artifactsPresent(root) ? "ready" : `not downloaded (≈${megabytes} MB)`}`,
             runtimeStatusLine(root),
             ...indexStatusLines(root, ctx.cwd, sourceKind),
+            `command: ${endpoint() ?? "not serving (the session could not open a socket)"}`,
             `build queue: ${buildConcurrency()} request(s) in flight`,
             `state: ${root}`,
         ].join("\n"),
@@ -887,31 +493,6 @@ function parseOutlineArgs(args: string): { sub: string; target?: string } {
     }
 
     return { sub: words[0] ?? "status", target: words[1] };
-}
-
-/**
- * A failure the tool can explain, in the tool's own words.
- *
- * `stat … ENOENT …` is a Node error, not an answer: an agent reads it as the tool being broken rather than as a path
- * it spelled wrong, and the same call with a directory that exists costs one line. Everything else still reports the
- * raw message, because an unexpected failure must not be dressed up as a normal result.
- */
-function failureText(params: { action: string; path?: string }, error: unknown): string {
-    const message = messageOf(error);
-    const code = (error as { code?: unknown }).code;
-    // A local `fs` error carries `code: "ENOENT"`. The container protocol sends only the message, with the code inside
-    // it (`stat /x: ENOENT: no such file or directory, stat '/x'`), so both shapes have to be recognized — otherwise
-    // the friendly answer appears on a host checkout and the raw one appears in every container session.
-    const missing = code === "ENOENT" || message.includes("ENOENT");
-
-    if (missing) {
-        // The pattern's literal prefix is what actually failed to resolve, so name that rather than the pattern.
-        const requested = parsePathTarget(params.path).base;
-
-        return `# no such path: ${requested} · check the spelling, or outline(action="digest", path=<its parent>)`;
-    }
-
-    return `# outline ${params.action} failed\n${message}`;
 }
 
 /** Above this many missing vectors, the build asks before spending minutes of compute. */

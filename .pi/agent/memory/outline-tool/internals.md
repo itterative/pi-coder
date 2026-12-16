@@ -13,6 +13,10 @@ keep_updated: true
 - **One filesystem view.** All I/O goes through `CodeSource` (`source.ts`). With a container active,
   `ContainerCodeSource` uses the session's `fs`/`spawn` and never host `fs`; the source is chosen per call from
   `ContainerState.sessionFor`, because a session can move onto a container after an image build.
+- **A request names its working directory.** `createCodeSource(ctx, container, roots, cwd)` takes the `cwd` the
+  command was run from, not `ctx.cwd`, so `cd src && outline digest .` means what the shell says. The server has
+  already checked that directory against `serverRoots` (session cwd, file-tool read roots, `workspaces/`); the
+  engine itself never widens to an arbitrary directory.
 - **Local confinement is per file.** `assertReadable` realpaths every file before parsing, so a symlink below the
   root cannot escape the cwd.
 - **The parse buffer is not the output buffer.** `adapters.ts` is the one language registry (grammar, preprocessor,

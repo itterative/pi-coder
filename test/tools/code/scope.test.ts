@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import registerCodeTool from "../../../src/tools/code";
 import { clearCodeCache } from "../../../src/tools/code/load";
 import { parseWithin, withinScope } from "../../../src/tools/code/scope";
 import { runSearch } from "../../../src/tools/code/search";
 import { runUsages } from "../../../src/tools/code/usages";
 import { MemoryCodeSource } from "../../helpers/code-source";
-import { createPiStub, stubContext } from "../../helpers/pi-stub";
+import { callOutline } from "../../helpers/outline-call";
+import { stubContext } from "../../helpers/pi-stub";
 
 const APP = [
     'import { download } from "./store/artifact";',
@@ -303,20 +303,12 @@ describe("outline usages within a dependency neighbourhood", () => {
 
 describe("outline within on other actions", () => {
     it("rejects within outside search and usages", async () => {
-        const stub = createPiStub();
-
-        registerCodeTool(stub.pi);
-
-        const result = await stub
-            .requireTool("outline")
-            .execute(
-                "call-1",
-                { action: "digest", path: ".", within: "src/index.ts" },
-                undefined,
-                undefined,
-                stubContext({ cwd: process.cwd() }),
-            );
-        const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+        const result = await callOutline(stubContext({ cwd: process.cwd() }), {
+            action: "digest",
+            path: ".",
+            within: "src/index.ts",
+        });
+        const text = result.text;
 
         expect(text).toBe("# within applies to search and usages, not digest");
     });

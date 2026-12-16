@@ -14,8 +14,24 @@ export interface EnvEntry {
     value: string;
 }
 
-/** Variables bubblewrap has always passed even when `inheritEnv` is unset or restrictive. */
-const DEFAULT_ENV_KEYS = ["PWD", "HOME", "PATH", "SHELL", "TERM", "USER"];
+/**
+ * Variables bubblewrap has always passed even when `inheritEnv` is unset or restrictive.
+ *
+ * `PI_CODER_OUTLINE_SOCKET` and `PI_CODER_BIN_DIR` are the session's own metadata rather than host
+ * configuration: they point at the engine socket and at the directory holding pi-coder's commands, both of
+ * which are mounted into every sandbox. The container already crosses `PI_*` names, so it needs no entry
+ * here.
+ */
+const DEFAULT_ENV_KEYS = [
+    "PWD",
+    "HOME",
+    "PATH",
+    "SHELL",
+    "TERM",
+    "USER",
+    "PI_CODER_OUTLINE_SOCKET",
+    "PI_CODER_BIN_DIR",
+];
 
 /**
  * Host path and host-service variables. They describe the host's filesystem and session and are wrong or

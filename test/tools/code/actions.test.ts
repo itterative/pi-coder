@@ -154,7 +154,7 @@ describe("outline digest", () => {
 
         expect(directory.text).toContain("class Huge");
         expect(directory.text).toContain("1600 nested declarations not shown");
-        expect(directory.text).toContain('outline(action="digest", path="src/huge.h")');
+        expect(directory.text).toContain("outline digest src/huge.h maps them");
         expect(directory.text).not.toContain("method_0");
         expect(directory.text).toContain("void go()");
     });

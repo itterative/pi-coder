@@ -1,0 +1,7 @@
+#!/bin/sh
+# `outline` — the name a sandboxed shell finds on PATH.
+#
+# The implementation is `outline.mjs` so Node loads it as an ES module (an extensionless file would be
+# CommonJS here), while this wrapper keeps the command name the guide teaches. `dirname "$0"` resolves
+# through PATH, so the checkout can be mounted anywhere.
+exec node "$(dirname "$0")/outline.mjs" "$@"

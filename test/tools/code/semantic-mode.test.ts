@@ -14,7 +14,7 @@ import {
     writeManifest,
 } from "../../../src/tools/code/semantic/store";
 import { EMBED_TEXT_VERSION } from "../../../src/tools/code/text";
-import registerCodeTool from "../../../src/tools/code";
+import registerOutline from "../../../src/tools/code";
 import { createPiStub, stubContext } from "../../helpers/pi-stub";
 
 const dirs: string[] = [];
@@ -93,7 +93,7 @@ async function statusLines(options: { cwd: string; state: string }): Promise<str
     process.env.PI_CODER_OUTLINE_MODEL_DIR = options.state;
 
     const stub = createPiStub();
-    registerCodeTool(stub.pi);
+    registerOutline(stub.pi);
     const lines: string[] = [];
     const context = stubContext({ cwd: options.cwd });
 

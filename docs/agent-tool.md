@@ -114,7 +114,7 @@ The shape is the same for every contributor:
 2. A tool guide is contributed with `contributeToolGuide(options, "<tool>", body)` from `src/common/prompt-section.ts`. It sets `<tool>_tool_guide` and does nothing while the tool is not declared, so a hidden or deselected tool leaves no guide behind.
 3. A module context block — the memory index, the scratchpad path, the TODO file, the bash notes — is set with `setPromptSection(options, "<name>", body)`, and its body also lives in that module's `prompt.ts`.
 
-Tool names, section names, and builders therefore line up mechanically: `outline` → `outlineGuidePrompt()` → `outline_tool_guide`. `test/tools/prompt-guides.test.ts` pins the naming, the declared-tool gate, and the empty-body skip.
+Tool names, section names, and builders therefore line up mechanically: `ask_user` → `askUserGuidePrompt()` → `ask_user_tool_guide`. `outline` is the one exception: it is a shell command served by the extension rather than a tool, so `outlineGuidePrompt()` is contributed as `outline_guide` while `bash` is declared. `test/tools/prompt-guides.test.ts` pins the naming, the declared-tool gate (on `bash` for `outline`), and the empty-body skip.
 
 ## Safety boundary
 

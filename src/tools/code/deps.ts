@@ -48,9 +48,7 @@ export async function runDeps(
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
 
     if (params.path === undefined) {
-        return empty(
-            '# deps needs a file, e.g. outline(action="deps", path="src/tools/code/search.ts")',
-        );
+        return empty("# deps needs a file, e.g. outline deps src/tools/code/search.ts");
     }
 
     const requested = parsePathTarget(params.path);

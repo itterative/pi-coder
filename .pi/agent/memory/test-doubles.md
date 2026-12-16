@@ -48,6 +48,10 @@ keep_updated: true
 - **session entry** that is not a message → `compaction-doubles.ts` → `messageEntry`, `compactionMarker`,
   `modelChangeMarker`, `customMessageEntry`, `customEntry`
 - **in-memory code tree for `outline` actions** → `test/helpers/code-source.ts` → `MemoryCodeSource`
+- **an `outline` action without the command** → `test/helpers/outline-call.ts` → `callOutline(ctx, params, { container, readRoots, semantic, timing })`
+  runs the same `dispatchAction` the socket server runs (clamping and failure text included) and returns `{ text, details }`.
+  Wire-level coverage belongs in `test/tools/code/server.test.ts`, which drives the real `bin/outline.mjs`; spawn it
+  asynchronously — the engine is in the test process, so `spawnSync` deadlocks against its own server.
 - recorded compaction trace → `test/helpers/compaction-trace.ts` → `loadCapture`, `openTraceLog`, `sessionIdOf`
 - driving a TUI component → `test/helpers.ts` → `KEY`, `mockTheme`, `press`, `type`, `paste`, `interact`,
   `renderText`, `snapshotText`

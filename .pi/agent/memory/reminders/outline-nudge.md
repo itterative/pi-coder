@@ -9,7 +9,9 @@ keep_updated: true
 
 `src/modules/reminders/outline-nudge.ts` is the fourth event-driven steer (beside the memory audit, the measured
 context trio, and their turn-boundary arms) and the only one aimed at a tool-choice habit: repeated
-`rg`/`grep` searches for code without `outline`. Its text is `OUTLINE_NUDGE_REMINDER` in `catalog.ts`, deliberately
+`rg`/`grep` searches for code without `outline`. `outline` is a shell command now, so the "quiet after outline"
+signal is a bash segment whose command word is `outline` (after lead assignments and `cd … &&`), not a tool call;
+the old tool name is still recognized because restored branches carry calls from before the switch. Its text is `OUTLINE_NUDGE_REMINDER` in `catalog.ts`, deliberately
 outside `ROTATION_REMINDERS`: a cadence cannot time it to the behavior, and the step boundary can.
 
 ## Trigger and timing

@@ -60,7 +60,7 @@ describe("outline show pagination", () => {
         });
 
         // The page says what is left and how to continue; the header already lists the symbol it did not reach.
-        expect(result.text).toMatch(/# next: \d+ more line\(s\) · outline\(/u);
+        expect(result.text).toMatch(/# next: \d+ more line\(s\) · outline show /u);
         expect(result.text).toContain("engine::zzz_helper");
     });
 
@@ -74,7 +74,7 @@ describe("outline show pagination", () => {
 
         // One count and one call: the call reproduces the query, and the offset is a source line `read` accepts.
         expect(result.text).toMatch(
-            /# next: \d+ more line\(s\) · outline\(action="show", path="src", query="engine::attention_block", limit=400, offset=\d+\) · source line, resumable with read/u,
+            /# next: \d+ more line\(s\) · outline show engine::attention_block --path src --offset \d+ --limit 400 · source line, resumable with read/u,
         );
     });
 

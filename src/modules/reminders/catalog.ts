@@ -109,9 +109,9 @@ export const CONTEXT_AFTER_FOLD_REMINDER: ReminderDefinition = {
  */
 export const OUTLINE_NUDGE_REMINDER: ReminderDefinition = {
     id: "outline",
-    text: "Your native tool `outline` might help you navigate more efficiently: `digest` maps a file or directory with signatures and line ranges, `search` finds declarations by name or doc comment, `show` returns a symbol's exact source, and `usages` lists call sites. `rg`/`grep` still fit strings, config, logs, prose, and comments inside a function body.",
+    text: 'The `outline` command might help you navigate more efficiently: `outline digest <path>` maps a file or directory with signatures and line ranges, `outline search "<phrase>"` finds declarations by name or doc comment, `outline show "<symbol>"` returns a symbol\'s exact source, and `outline usages "<symbol>"` lists call sites. `rg`/`grep` still fit strings, config, logs, prose, and comments inside a function body.',
     guidance:
-        "The agent is exploring code with line-oriented searches or long reads instead of the `outline` tool, which would locate the declarations, definitions, or call sites directly.",
+        "The agent is exploring code with line-oriented searches or long reads instead of the `outline` command, which would locate the declarations, definitions, or call sites directly.",
 };
 
 /**

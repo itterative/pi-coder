@@ -117,7 +117,7 @@ describe("outline gate", () => {
         );
 
         expect(stub.sentMessages).toHaveLength(1);
-        expect(String(stub.sentMessages[0]?.message.content)).toContain("`digest`");
+        expect(String(stub.sentMessages[0]?.message.content)).toContain("`outline digest <path>`");
 
         const record = gateRecords(stub)[0];
         expect(record).toMatchObject({

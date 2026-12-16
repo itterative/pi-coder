@@ -71,11 +71,18 @@ export class CodePathError extends Error {
  */
 export type CodeReadRoots = () => readonly string[];
 
-/** Build the source for this call. A container session wins; it is the view `bash` and `read` already have. */
+/**
+ * Build the source for this call. A container session wins; it is the view `bash` and `read` already have.
+ *
+ * `cwd` defaults to the session's own working directory. A command-line request passes the directory the
+ * command was run from instead, so `cd src && outline digest .` means what the shell says; the caller has
+ * already checked that directory against the session's roots (`isWithinRoots`).
+ */
 export async function createCodeSource(
     ctx: ExtensionContext,
     container?: ContainerState,
     readRoots?: CodeReadRoots,
+    cwd: string = ctx.cwd,
 ): Promise<CodeSource> {
     if (container?.active === true) {
         if (container.sessionFor === undefined) {
@@ -86,10 +93,10 @@ export async function createCodeSource(
 
         const session = await container.sessionFor(ctx);
 
-        return new ContainerCodeSource(session, ctx.cwd);
+        return new ContainerCodeSource(session, cwd);
     }
 
-    return new LocalCodeSource(ctx.cwd, readRoots);
+    return new LocalCodeSource(cwd, readRoots);
 }
 
 export class LocalCodeSource implements CodeSource {

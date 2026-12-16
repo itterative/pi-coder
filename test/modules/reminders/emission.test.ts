@@ -556,7 +556,7 @@ describe("reminder emission", () => {
             (entry) => entry.message.customType === "pi-coder-reminder",
         );
         expect(steered?.message.details).toMatchObject({ id: "outline" });
-        expect(String(steered?.message.content)).toContain("`digest`");
+        expect(String(steered?.message.content)).toContain("`outline digest <path>`");
     });
 
     it("does not repeat the outline nudge in the same run", async () => {

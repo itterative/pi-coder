@@ -214,6 +214,14 @@ function launch(id, params, method, command) {
     const env = { ...BASE_ENV, ...omitUndefined(params.env) };
     const timeoutMs = positiveNumber(params.timeoutMs);
 
+    // The extension's checkout is mounted at its real path, so its `bin/` holds pi-coder's own commands. The
+    // image supplies `PATH`, which is why the host cannot pre-pend the directory itself; it names the
+    // directory and this side joins it to the image's own search path.
+    if (typeof env.PI_CODER_BIN_DIR === "string" && env.PI_CODER_BIN_DIR.length > 0) {
+        const current = env.PATH ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        env.PATH = `${env.PI_CODER_BIN_DIR}:${current}`;
+    }
+
     let child;
 
     try {

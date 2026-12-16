@@ -1,3 +1,4 @@
+import { outlineCommand } from "./hints";
 import { MAX_FILES } from "./languages";
 import type {
     CodeToolParams,
@@ -804,37 +805,9 @@ export function nextOffsetNote(
     return `# next: ${fitted.remaining} more line(s) · ${resumeCall(params, offset)}${where}${unit}`;
 }
 
-/** The call that produces the next page, carrying every parameter that shaped this one. */
+/** The command that produces the next page, carrying every parameter that shaped this one. */
 export function resumeCall(params: CodeToolParams, offset: number): string {
-    const args = [`action=${JSON.stringify(params.action)}`];
-
-    if (params.path !== undefined) {
-        args.push(`path=${JSON.stringify(params.path)}`);
-    }
-
-    if (params.query !== undefined) {
-        args.push(`query=${JSON.stringify(params.query)}`);
-    }
-
-    if (params.detail !== undefined) {
-        args.push(`detail=${JSON.stringify(params.detail)}`);
-    }
-
-    if (params.kind !== undefined) {
-        args.push(`kind=${JSON.stringify(params.kind)}`);
-    }
-
-    if (params.within !== undefined) {
-        args.push(`within=${JSON.stringify(params.within)}`);
-    }
-
-    if (params.limit !== undefined) {
-        args.push(`limit=${params.limit}`);
-    }
-
-    args.push(`offset=${offset}`);
-
-    return `outline(${args.join(", ")})`;
+    return outlineCommand({ ...params, offset });
 }
 
 /**

@@ -55,6 +55,8 @@ const SEARCH_COMMANDS = new Set(["grep", "egrep", "fgrep", "zgrep", "rg", "ag", 
 /** The tool whose input is a content search rather than a file listing. */
 const SEARCH_TOOL = "grep";
 
+/** The command a new call runs, and the tool name restored branches still carry. */
+const OUTLINE_COMMAND = "outline";
 const OUTLINE_TOOL = "outline";
 
 /** One tool call from an assistant message, as the scan and the step boundary see it. */
@@ -142,8 +144,52 @@ export function isSearchCall(call: StepToolCall): boolean {
     return command !== undefined && commandSearches(command);
 }
 
-function isOutlineCall(call: StepToolCall): boolean {
-    return call.name === OUTLINE_TOOL;
+/**
+ * Whether one call is an `outline` call.
+ *
+ * The tool name is still recognized because a restored branch can carry calls from before the engine became
+ * a command; new calls arrive as `bash` and are recognized by their command word. `outline` can appear after
+ * a `cd` or in a pipeline, so the check walks the segments the same way the search check does.
+ */
+export function isOutlineCall(call: StepToolCall): boolean {
+    if (call.name === OUTLINE_TOOL) {
+        return true;
+    }
+
+    if (call.name !== "bash") {
+        return false;
+    }
+
+    const command = argumentText(call.arguments, "command");
+    return command !== undefined && commandOutlines(command);
+}
+
+function commandOutlines(command: string): boolean {
+    const segments = stripHeredocBodies(command).split(/(\|\||&&|\|&|[;&|\n])/u);
+
+    for (let index = 0; index < segments.length; index += 2) {
+        if (segmentOutlines(segments[index] ?? "")) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** One command segment's own command word, with lead assignments dropped. */
+function segmentOutlines(segment: string): boolean {
+    const words = segment
+        .trim()
+        .split(/\s+/u)
+        .filter((word) => word !== "");
+
+    while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[0] ?? "")) {
+        words.shift();
+    }
+
+    const [commandWord] = words;
+
+    return commandWord !== undefined && path.basename(commandWord) === OUTLINE_COMMAND;
 }
 
 /**

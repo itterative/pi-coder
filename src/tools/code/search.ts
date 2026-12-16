@@ -159,7 +159,7 @@ export async function runSearch(
 
     if (query.raw.length === 0) {
         return {
-            text: '# search needs a query, e.g. outline(action="search", query="connect")',
+            text: "# search needs a query, e.g. outline search connect",
             files: 0,
             parseErrors: 0,
             truncated: false,

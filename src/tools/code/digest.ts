@@ -15,6 +15,7 @@ import {
     scopeLabel,
 } from "./format";
 import { DEFAULT_CHAR_LIMIT, MAX_FILES, SUPPORTED_LANGUAGE_NAMES, sizeLabel } from "./languages";
+import { outlineCommand } from "./hints";
 import { loadParsedFiles } from "./load";
 import type { CodeSource } from "./source";
 import { CallTiming } from "./timing";
@@ -309,7 +310,7 @@ async function renderFile(
             const noun = omitted === 1 ? "nested declaration" : "nested declarations";
 
             lines.push(
-                `  # ${omitted} ${noun} not shown · outline(action="digest", path="${source.displayPath(file.path)}") maps them`,
+                `  # ${omitted} ${noun} not shown · ${outlineCommand({ action: "digest", path: source.displayPath(file.path) })} maps them`,
             );
         }
     }
@@ -360,7 +361,7 @@ async function emptyMap(
 
     const where = source.displayPath(file.path);
 
-    return `  # no declarations · ${calls} top-level call site${calls === 1 ? "" : "s"} · outline(action="flow", path="${where}") lists them`;
+    return `  # no declarations · ${calls} top-level call site${calls === 1 ? "" : "s"} · ${outlineCommand({ action: "flow", path: where })} lists them`;
 }
 
 /** Call sites that belong to no declaration: the body of a script or an entrypoint. One per line, like `flow`. */

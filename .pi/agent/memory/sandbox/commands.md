@@ -12,6 +12,20 @@ category: architecture
 
 Important exclusions include unsafe `git diff` modes, credential-printing/network/mutating git subcommands, shell wrappers, interpreters, and exec-capable flags. `git cat-file` is now curated with flag gating: `-t`/`-s`/`-e`/`-p` read objects, while `--filters`/`--textconv` run configured helpers and `--batch*` reads unmodeled stdin. The forensic git family (`rev-list`, `reflog show|exists`, `fsck` without `--lost-found`, `cat-file` with its flag gate, `count-objects`, `for-each-ref`, `show-ref`, `ls-tree`, `name-rev`, `merge-base`, `stash list`/`show`, `format-patch --stdout`) reads the object database, refs, and reflogs. `format-patch` is gated by `safeModeFlags: ["--stdout"]` because without it the command writes `.patch` files; `-o`/`--output-directory` and `--output` on the stash readers stay unsafe. `gc`/`prune`, `config`, `ls-remote`, and `verify-pack` stay out deliberately; see the comment above `HISTORY_SPEC` in `vcs.ts`. Safe output flags use `OUTPUT_PATH_VALUE` and classify successful invocations as `SAFE_EDIT`. The shell builtin `command` is allowlisted only for `-v`/`-V` lookup modes (optionally with `-p`); ordinary forms that execute an operand remain ineligible. Commands invoked by path (`./cat`, `/tmp/cat`) are never trusted.
 
+`outline` is the registry's one deliberately unmodelled entry (`positionals: "ignore"`), and it is the model to
+copy for any command the extension itself serves. Its operands are all data, so a flag or subcommand the CLI grows
+never needs a registry edit; it stays read-only by construction (the client parses argv and prints the engine's
+answer), and its reads are confined by the *engine*, which refuses a working directory outside the session's roots
+and realpath-checks every file (`outline-tool/surface.md`). That is stricter than operand parsing could be — a
+quoted `**` pattern or a path outside the cwd gets the engine's own refusal instead of a sandbox block, and the two
+gates cannot disagree. The extractor still owns everything around the argv: redirections (`outline … > out`),
+command substitution, pipelines, and chained segments stay subject to the ordinary path rules, which is the
+protection a permissive `positionals` mode does not weaken. Modeling this command's flags was tried and reverted:
+it produced a subcommand map that had to be kept in step with the CLI, refused `outline --help`, and put the
+usefulness of a read-only command behind prompt-shaped whack-a-mole. Only do this for a command whose every
+operand is data and whose reads are gated somewhere real — and never add a mutating subcommand to it, because the
+entry would allow it.
+
 The curation audit command from the standalone sandbox repository is intentionally not part of pi-coder. Resolver and heuristic tests are listed in `confinement.md`.
 
 ## Transparent command wrappers

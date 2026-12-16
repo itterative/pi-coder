@@ -69,7 +69,7 @@ describe("outline message honesty", () => {
 
         expect(result.text).toContain("# no usages found in src");
         expect(result.text).toContain(
-            '# next: outline(action="usages", path=".", query="ghost") searches the whole tree',
+            '# next: outline usages ghost --path . searches the whole tree',
         );
     });
 
@@ -82,7 +82,7 @@ describe("outline message honesty", () => {
 
         expect(result.text).toContain("# no call sites in a scope matching that query");
         expect(result.text).toContain(
-            '# next: outline(action="digest", path=...) lists what the file declares',
+            '# next: outline digest <path> lists what the file declares',
         );
     });
 

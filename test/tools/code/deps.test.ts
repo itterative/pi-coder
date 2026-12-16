@@ -146,7 +146,7 @@ describe("outline deps", () => {
             path: "src/a.ts",
             limit: 600,
         });
-        const next = /offset=(\d+)\)/u.exec(page.text)?.[1];
+        const next = /--offset (\d+)/u.exec(page.text)?.[1];
 
         expect(next).toBeDefined();
 

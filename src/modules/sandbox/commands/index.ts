@@ -41,4 +41,14 @@ export const KNOWN_COMMANDS: Record<string, CommandSpec> = {
     ...VCS_COMMANDS,
     ...SYSTEM_COMMANDS,
     ...SCRATCHPAD_MUTATOR_COMMANDS,
+    // pi-coder's own command, and the one entry that is deliberately unmodelled: every operand is data, so no
+    // flag or subcommand has to be kept in step with the CLI. It is read-only by construction — the client parses
+    // argv and prints the engine's answer — and its reads are confined by the *engine*
+    // (`tools/code/server.ts`: a request's cwd must be inside the session's roots, and every file is realpath-
+    // checked), which is a stricter gate than operand parsing could give: a quoted pattern, or a path outside the
+    // cwd, is answered with the engine's own refusal instead of a sandbox block. Redirections, pipelines, command
+    // substitution, and chained segments are still classified by the extractor, so `outline … > out` and
+    // `outline $(cat /etc/passwd)` stay subject to the ordinary path rules. Do not add a mutating subcommand to
+    // the CLI: this entry would allow it.
+    outline: { positionals: "ignore" },
 };

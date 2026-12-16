@@ -1,6 +1,6 @@
-# outline tool
+# outline command
 
-One agent-facing tool, `outline`, with six actions:
+One agent-facing command, `outline`, with six actions:
 
 - `digest` — map a file or directory: namespaces/types, public signatures, block titles, line ranges, `[def]` tags.
 - `search` — declarations whose name, doc comment, frontmatter, or literal body text matches a query, plus the
@@ -37,7 +37,36 @@ signature. When a requested symbol is absent from the target, `show` greps the c
 the working directory for it and names the files it actually lives in, so pointing at the wrong file no longer
 reads like naming a symbol that does not exist.
 
-The surface and defaults are documented in `index.ts`; this file records the invariants that are easy to break.
+## Command surface
+
+`outline` is a shell command, not a tool call. The engine lives in the extension process, where the parse cache
+and the embedding runtime already are; `bin/outline` is a dependency-free client that opens
+`PI_CODER_OUTLINE_SOCKET`, writes one JSON line, and prints the answer. A fresh Node process that loaded the
+parsers costs roughly a second before it answers anything, which is why the command does not start its own
+engine. The socket is `<state>/run/outline-<pid>.sock` (mode 0600): the state root is mounted into both sandbox
+backends already, a read-only mount is enough to `connect()`, and it needs no loopback port — so it works for a
+read-only child whose container runs `--network=none`.
+
+The protocol is one request object in (`endpoint.ts`: `parseOutlineRequest`) and one response object out
+(`{ok: true, text, details}` or `{ok: false, error}`), versioned so a stale client names the mismatch instead of
+failing to parse. A request carries the directory it was run from, and the server accepts it only inside the
+roots it serves — the session's cwd, the roots the file tools read, and the state root's `workspaces/` tree for an
+isolated child — because the engine reads with its own confinement and an arbitrary `cwd` would be a read channel
+nothing granted.
+
+Inside a sandbox the command is found through `PI_CODER_BIN_DIR` (this checkout's `bin/`), which bubblewrap
+prepends to its inherited `PATH` and the container joins to the image's own `PATH` in `dispatch.mjs`; the image
+supplies `PATH`, so the host cannot do that part. The registry entry for `outline` is deliberately unmodelled —
+every operand is data, so no flag or subcommand has to be kept in step with the CLI and `outline --help`, an unknown
+flag, and a quoted `**` pattern all classify. Its reads are gated by the engine (`serverRoots` + `CodeSource`), which
+is stricter than operand parsing could be; what the sandbox still classifies is the shell around the argv —
+redirections, substitutions, pipelines, chained segments. Do not add a mutating subcommand: the entry would allow it.
+
+The server never prompts. Semantic search uses the consent `/outline on` recorded and answers lexically otherwise,
+appending the hint that names the opt-in; a modal owned by a command would block the shell that is waiting on it.
+
+The surface and defaults are documented in `bin/outline.mjs` (`outline help`) and in the action descriptions here;
+the guide the model reads is `prompt.ts`, contributed as `outline_guide` while `bash` is declared.
 
 ## Filesystem seam
 
@@ -792,7 +821,22 @@ selection, the index layout, and the measured build cost (~10 ms per vector on a
 - `test/tools/code/worker.test.ts` — large C++, TypeScript, and Java parse/usage-index requests through the
   worker, plus pre-start cancellation.
 - `test/tools/code/source.test.ts` — local/container adapters, container selection, symlink confinement, the
-  root-relative-to-ripgrep glob rewrite (a wildcard after the literal prefix), and tool registration.
+  root-relative-to-ripgrep glob rewrite (a wildcard after the literal prefix), and dispatch through the action
+  layer.
+- `test/tools/code/server.test.ts` — the real `bin/outline` client against a real server: every action, `--json`,
+  `--timing`, offset continuation, the refusal outside the session's roots, usage and no-session exit codes, and
+  survival of a failed request.
+- `test/tools/code/hints.test.ts` — the `# next:` command form: argument placement per action, quoting, and that
+  the continuation carries every filter that shaped the page.
+- `test/modules/sandbox/outline-spec.test.ts` — the command's confinement: allowed invocations, outside-cwd
+  refusals, and the unknown-flag/unknown-subcommand fallbacks.
+- `test/modules/sandbox/env.test.ts` and `container/dispatch.test.ts` — the socket and bin directory crossing both
+  backends, and the container-side `PATH` join.
+
+Manual validation, which the suite cannot do: start pi with the sandbox backend and run `outline digest src` in a
+`bash` call. It must answer with no permission prompt, from a bwrap session and from a container session, and a
+`scout` delegated run must be able to run it too (its container has no network, which is the case the socket
+transport exists for).
 - `test/helpers/code-source.ts` — the in-memory source used by action tests.
 
 Run `npx vitest run test/tools/code` and `npm run typecheck:tests` after changes.

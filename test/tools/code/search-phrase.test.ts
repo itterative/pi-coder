@@ -94,7 +94,7 @@ describe("outline search phrase handling", () => {
 
         // The count lives on `# next:` alone; this note adds only the file the page boundary hid.
         expect(result.text).toContain("# more: later rows continue in mem/b.md");
-        expect(result.text).toMatch(/# next: \d+ more line\(s\) · outline\(action="search"/u);
+        expect(result.text).toMatch(/# next: \d+ more line\(s\) · outline search/u);
 
         // A continuation that lands inside a file reprints its heading, so the rows are not anonymous.
         const offset = Number(/offset=(\d+)\)/u.exec(result.text)?.[1] ?? "0");

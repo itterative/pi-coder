@@ -6,6 +6,7 @@ import {
     OUTLINE_QUIET_CALLS,
     OutlineNudgeTracker,
     commandText,
+    isOutlineCall,
     isSearchCall,
     outlineUsageFromEntries,
     summarizeToolOutput,
@@ -143,6 +144,31 @@ describe("OutlineNudgeTracker", () => {
 
         expect(tracker.noteStep(calls(search), 1)).toBe(false);
         expect(tracker.noteStep(calls(search), 1)).toBe(true);
+    });
+
+    it("recognizes the outline command in a shell call", () => {
+        const tracker = new OutlineNudgeTracker({ quietCalls: 0, cooldownTurns: 0 });
+
+        expect(tracker.noteStep(calls(search, search), 1)).toBe(true);
+        expect(tracker.noteStep(calls({ command: "outline digest src" }), 2)).toBe(false);
+        expect(tracker.noteStep(calls(search), 2)).toBe(false);
+        expect(tracker.noteStep(calls(search), 3)).toBe(true);
+    });
+
+    it("recognizes it after a cd, a wrapper assignment, and inside a chain", () => {
+        for (const command of [
+            "cd src && outline digest .",
+            "CI=1 outline show Auth::login",
+            "/usr/local/bin/outline usages login",
+            "pwd; outline flow src/a.ts",
+        ]) {
+            expect(isOutlineCall({ name: "bash", arguments: { command } })).toBe(true);
+        }
+
+        expect(isOutlineCall({ name: "bash", arguments: { command: "echo outline digest" } })).toBe(
+            false,
+        );
+        expect(isOutlineCall({ name: "read", arguments: { path: "outline" } })).toBe(false);
     });
 
     it("resets the count on an outline call", () => {

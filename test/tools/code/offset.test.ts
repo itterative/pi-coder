@@ -40,7 +40,7 @@ function source(): MemoryCodeSource {
 }
 
 function nextOffset(text: string): number | undefined {
-    const match = /offset=(\d+)\)/u.exec(text);
+    const match = /--offset (\d+)/u.exec(text);
 
     return match === null ? undefined : Number(match[1]);
 }
@@ -237,7 +237,7 @@ describe("outline output offsets", () => {
         });
 
         // A source line cannot say which of the two files it is in, so the call carries a rendered-line offset.
-        expect(result.text).toMatch(/outline\(action="show".*offset=\d+\)/u);
+        expect(result.text).toMatch(/outline show .*--offset \d+/u);
         expect(result.text).not.toContain("source line");
 
         const resumed = await runShow(twoFiles, {
