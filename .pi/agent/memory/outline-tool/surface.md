@@ -18,10 +18,14 @@ the client free of repo imports: it starts inside a sandboxed shell, where only 
   `PI_CODER_OUTLINE_SOCKET`. The state root is already mounted into both sandbox backends, and a read-only bind
   mount is enough to `connect()` (verified), so no loopback port, no network namespace, and no posture change —
   which is why a read-only child with `--network=none` can still search semantically.
-- **One request per connection, versioned.** `endpoint.ts` owns both shapes: `{v, action, cwd, path, query, detail,
-  limit, offset, kind, within, timing}` in, `{ok, text, details}` or `{ok, error}` out. A version mismatch names
+- **One request per connection, versioned.** `endpoint.ts` owns both shapes: `{v, action, cwd, path, paths, query,
+  detail, limit, offset, kind, within, timing}` in, `{ok, text, details}` or `{ok, error}` out. `paths` carries
+  repeatable targets (protocol 2); a single target stays in `path` so stale callers keep their spelling. A version mismatch names
   itself instead of failing to parse. The server caps the request at 64 KiB, times out an idle client, and answers
   with the engine's own `# …` failure text (`actions.ts` `failureText`).
+- **The CLI accepts `--flag=value` and repeatable paths.** `bin/outline.mjs` parses both option spellings; `digest`
+  and `flow` take several positional paths, and query actions repeat `--path`. `--detail=files` is digest-only and
+  explicit; `show` still takes signatures/full.
 - **The server confines the working directory.** A request's `cwd` must be inside `serverRoots`: the serving
   session's cwd, the roots `read`/`grep`/`find` honour (`codeReadRoots`: memory + `files.readRoots`), and
   `PI_CODER_WORKSPACES_DIR` (an isolated child's checkout). It is one listener for the whole process, so a child

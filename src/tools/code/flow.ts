@@ -11,7 +11,14 @@ import {
     splitSymbolList,
 } from "./format";
 import { DEFAULT_CHAR_LIMIT } from "./languages";
-import { discoverFiles, filterPathTarget, parsePathTarget } from "./discovery";
+import {
+    discoverTargets,
+    paramPathInputs,
+    resolvePathTargets,
+    targetPatterns,
+    targetsLabel,
+    type PathTargetSpec,
+} from "./discovery";
 import { loadParsedFiles } from "./load";
 import { adapterForLanguage } from "./adapters";
 import type { CodeSource } from "./source";
@@ -95,28 +102,26 @@ export async function runFlow(
     signal?: AbortSignal,
     timing: CallTiming = new CallTiming(),
 ): Promise<FlowResult> {
-    const target = parsePathTarget(params.path);
-    const root = source.resolvePath(target.base);
-    const label = target.pattern ?? source.displayPath(root);
+    const inputs = paramPathInputs(params) ?? ["."];
+    let specs: PathTargetSpec[] = [];
+    const discovery = await timing.measure("discover", async () => {
+        specs = await resolvePathTargets(source, inputs);
+        return await discoverTargets(source, specs, signal, { walkerPattern: false });
+    });
+    const label = targetsLabel(source, specs);
+    const patternLabel = targetPatterns(specs);
     const limit = params.limit ?? DEFAULT_CHAR_LIMIT;
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
     const query = params.query?.trim() ?? "";
     const selectors = splitSymbolList(query.length === 0 ? [] : [query]).map(parseSelector);
-    const filter = filterNote({ path: target.pattern });
-
-    await source.assertReadable(root);
-
-    const discovery = await timing.measure("discover", () =>
-        discoverFiles(source, root, signal, undefined),
-    );
-    const targeted = filterPathTarget(discovery.files, source, target);
-    const files = targeted.files;
+    const filter = filterNote({ path: patternLabel, pathHidden: discovery.hidden });
+    const files = discovery.files;
 
     if (files.length === 0) {
         return {
             text: [
                 header(query, label, []),
-                target.pattern === undefined ? "# no supported files" : "# no files match",
+                patternLabel === undefined ? "# no supported files" : "# no files match",
                 "# next: outline digest . lists the files this path resolves to",
                 filter ?? "",
                 discovery.truncated ? discoveryCapNote() : "",

@@ -2,12 +2,13 @@ import type { Node as SyntaxNode } from "@vscode/tree-sitter-wasm";
 
 import { yieldToEventLoop } from "../../common/async";
 import {
-    candidateFiles,
-    discoverFiles,
-    filterPathTarget,
+    discoverTargets,
     lastComponent,
-    parsePathTarget,
-    patternWithinTarget,
+    paramPathInputs,
+    resolvePathTargets,
+    targetPatterns,
+    targetsLabel,
+    type PathTargetSpec,
 } from "./discovery";
 import {
     bodyThenFooter,
@@ -134,26 +135,40 @@ export async function runUsages(
         };
     }
 
-    const target = parsePathTarget(params.path);
-    const root = source.resolvePath(target.base);
-    const scope = target.pattern ?? source.displayPath(root);
-    const limit = params.limit ?? DEFAULT_CHAR_LIMIT;
-    const offset = Math.max(0, Math.floor(params.offset ?? 0));
+    const inputs = paramPathInputs(params) ?? ["."];
 
-    await source.assertReadable(root);
+    if (inputs.length > 1 && params.within !== undefined) {
+        return {
+            text: "# within takes one path; drop extra paths or search one path at a time",
+            files: 0,
+            parseErrors: 0,
+            truncated: false,
+            matches: 0,
+        };
+    }
 
+    let specs: PathTargetSpec[] = [];
     // `within` is a question about a file's edges, and the dependents side of that question cannot be answered from
     // a symbol-narrowed candidate set: a file that imports the anchor without naming the symbol is a real dependent
     // that `candidateFiles` never parses, which is why this scope used to report 2 files where `deps` reported 12.
     // The searched root is parsed instead, exactly as `search` (and `deps`) already do.
-    const candidates = await timing.measure("discover", () =>
-        params.within === undefined
-            ? candidateFiles(source, root, requested, signal, patternWithinTarget(target))
-            : discoverFiles(source, root, signal, patternWithinTarget(target)),
-    );
-    const targeted = filterPathTarget(candidates.files, source, target);
-    const discovery = { ...candidates, files: targeted.files };
-    const filter = filterNote({ path: target.pattern, pathHidden: targeted.hidden });
+    const discovery = await timing.measure("discover", async () => {
+        specs = await resolvePathTargets(source, inputs);
+        return await discoverTargets(
+            source,
+            specs,
+            signal,
+            params.within === undefined ? { selectors: requested } : {},
+        );
+    });
+    const scope = targetsLabel(source, specs);
+    const patternLabel = targetPatterns(specs);
+    const namedScope = inputs.join(", ");
+    const root = specs[0]?.root ?? source.resolvePath(".");
+    const limit = params.limit ?? DEFAULT_CHAR_LIMIT;
+    const offset = Math.max(0, Math.floor(params.offset ?? 0));
+    const unfilteredFiles = discovery.targets[0]?.discovery.files ?? discovery.files;
+    const filter = filterNote({ path: patternLabel, pathHidden: discovery.hidden });
 
     // A scope keeps its anchor even when the pattern excludes every file, so an empty discovery is only an answer
     // when nothing is scoped.
@@ -161,10 +176,10 @@ export async function runUsages(
         return {
             text: bodyThenFooter(
                 [
-                    `# no usages found for ${requested.join(", ")} in ${scopeLabel(scope)}${target.pattern === undefined ? "" : " · no files match"}`,
+                    `# no usages found for ${requested.join(", ")} in ${scopeLabel(scope)}${patternLabel === undefined ? "" : " · no files match"}`,
                 ],
                 [
-                    defaultScopeNote(params.path),
+                    defaultScopeNote(namedScope),
                     widenNote(scope, requested.join(", ")),
                     filter,
                     discovery.truncated ? discoveryCapNote() : "",
@@ -185,7 +200,7 @@ export async function runUsages(
     const resolution =
         params.within === undefined
             ? undefined
-            : await withinResolution(source, root, target.pattern, signal, timing);
+            : await withinResolution(source, root, specs[0]?.target.pattern, signal, timing);
     const scoped =
         params.within === undefined
             ? undefined
@@ -195,7 +210,7 @@ export async function runUsages(
                       root,
                       raw: params.within ?? "",
                       parsed: parsedAll,
-                      files: resolution ?? candidates.files,
+                      files: resolution ?? unfilteredFiles,
                       signal,
                   }),
               );
@@ -238,7 +253,7 @@ export async function runUsages(
                 languages,
                 parseErrors,
                 scope,
-                defaultScopeNote(params.path),
+                defaultScopeNote(namedScope),
                 requested.length > 1,
             ),
         );

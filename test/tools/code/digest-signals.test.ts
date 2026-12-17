@@ -76,6 +76,47 @@ describe("outline digest visibility", () => {
     });
 });
 
+describe("outline digest files detail", () => {
+    it("returns the explicit file map even when the signatures fit", async () => {
+        const result = await runDigest(source(), {
+            action: "digest",
+            path: "src",
+            detail: "files",
+            limit: 60_000,
+        });
+
+        expect(result.text).toContain("detail=files · file map with declaration counts");
+        expect(result.text).toContain(".  2 files");
+        expect(result.text).toContain("queue.ts (5)");
+        expect(result.text).toContain("gamma.ts (12)");
+        expect(result.text).not.toContain("push(item: string)");
+        expect(result.text).not.toContain("# next:");
+    });
+
+    it("maps a single file to its path and count", async () => {
+        const result = await runDigest(source(), {
+            action: "digest",
+            path: "src/queue.ts",
+            detail: "files",
+        });
+
+        expect(result.text).toContain("detail=files · file map with declaration counts");
+        expect(result.text).toContain("src/queue.ts (5)");
+        expect(result.text).not.toContain("push(item: string)");
+    });
+
+    it("refuses to combine files detail with a kind filter", async () => {
+        const result = await runDigest(source(), {
+            action: "digest",
+            path: "src/queue.ts",
+            detail: "files",
+            kind: "method",
+        });
+
+        expect(result.text).toContain("# detail=files maps files, not declarations");
+    });
+});
+
 describe("outline digest directory map", () => {
     it("names the files it is mapping, root first", async () => {
         const result = await runDigest(source(), { action: "digest", path: "src", limit: 400 });

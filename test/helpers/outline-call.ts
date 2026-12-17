@@ -36,6 +36,7 @@ export async function callOutline(
     const effective: CodeToolParams = {
         action: params.action as CodeAction,
         path: params.path as string | undefined,
+        paths: params.paths as string[] | undefined,
         query: params.query as string | undefined,
         detail: params.detail as CodeDetail | undefined,
         kind: params.kind as KindFilter | undefined,
@@ -60,7 +61,7 @@ export async function callOutline(
             text: failureText(effective, error),
             details: {
                 action: effective.action,
-                path: effective.path ?? ".",
+                path: effective.path ?? effective.paths?.join(", ") ?? ".",
                 source: options.container?.active === true ? "container" : "local",
                 files: 0,
             },

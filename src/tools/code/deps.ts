@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { discoverFiles, parsePathTarget, type Discovery } from "./discovery";
+import { discoverFiles, paramPathInputs, parsePathTarget, type Discovery } from "./discovery";
 import {
     bodyThenFooter,
     discoveryCapNote,
@@ -47,11 +47,17 @@ export async function runDeps(
     const limit = params.limit ?? DEFAULT_CHAR_LIMIT;
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
 
-    if (params.path === undefined) {
+    const inputs = paramPathInputs(params) ?? [];
+
+    if (inputs.length === 0) {
         return empty("# deps needs a file, e.g. outline deps src/tools/code/search.ts");
     }
 
-    const requested = parsePathTarget(params.path);
+    if (inputs.length > 1) {
+        return empty("# deps takes one file");
+    }
+
+    const requested = parsePathTarget(inputs[0]);
 
     if (requested.pattern !== undefined) {
         return empty(`# deps takes a file, not a pattern: ${requested.pattern}`);

@@ -12,12 +12,12 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 
 const ACTIONS = {
     digest: {
         summary: "Map a file or directory: declarations, test suites, call sites",
-        usage: "digest [path]",
+        usage: "digest [path...]",
     },
     search: {
         summary: "Find declarations by name, doc text, or literal body text",
@@ -34,7 +34,7 @@ const ACTIONS = {
     deps: { summary: "One file's imports and the files that import it", usage: "deps <file>" },
     flow: {
         summary: "The call sites of a file or scope, grouped by the scope they belong to",
-        usage: "flow [path]",
+        usage: "flow [path...]",
     },
 };
 
@@ -57,9 +57,9 @@ ${Object.values(ACTIONS)
     .join("\n")}
 
 Options:
-  --path <path>    Target file, directory, or rg-style pattern (default: .)
+  --path <path>    Target file, directory, or rg-style pattern; repeat for several paths (default: .)
   --query <text>   flow only: the scope whose call sites to list
-  --detail <mode>  digest/show: signatures | full
+  --detail <mode>  digest: files | signatures | full; show: signatures | full
   --kind <kind>    digest/search: a declaration kind; usages: def | call | ref
   --within <w>     search/usages: one file's imports, or dependents:<file>
   --limit <n>      Maximum result size in characters (default 4000)
@@ -68,14 +68,18 @@ Options:
   --timing         Append where the call spent its time
   -h, --help       This text
 
+Option values may be written as --flag value or --flag=value.
+
 Environment:
   PI_CODER_OUTLINE_SOCKET  The serving pi session; set automatically inside pi-coder.
 
 Examples:
   outline digest src/auth
+  outline digest src/tools src/modules
+  outline digest src --detail=files
   outline search "peer table" --path src
-  outline show "Auth::login" --detail signatures
-  outline usages "Auth::login" --kind call
+  outline show "Auth::login" --detail=signatures
+  outline usages "Auth::login" --kind=call
   outline flow src/auth/socket.ts
   outline digest src --limit 20000 | head -60
 `;
@@ -91,7 +95,7 @@ function usage(message) {
 }
 
 function parseArgs(argv) {
-    const options = { json: false, timing: false, positionals: [] };
+    const options = { json: false, timing: false, positionals: [], paths: [] };
     let action;
 
     for (let index = 0; index < argv.length; index++) {
@@ -114,15 +118,26 @@ function parseArgs(argv) {
             continue;
         }
 
-        if (VALUE_OPTIONS.has(word)) {
-            const value = argv[index + 1];
+        const equals = word.startsWith("--") ? word.indexOf("=") : -1;
+        const name = equals > 0 ? word.slice(0, equals) : word;
+
+        if (VALUE_OPTIONS.has(name)) {
+            const value = equals > 0 ? word.slice(equals + 1) : argv[index + 1];
 
             if (value === undefined) {
-                usage(`${word} needs a value`);
+                usage(`${name} needs a value`);
             }
 
-            options[word.slice(2)] = value;
-            index++;
+            if (name === "--path") {
+                options.paths.push(value);
+            } else {
+                options[name.slice(2)] = value;
+            }
+
+            if (equals < 0) {
+                index++;
+            }
+
             continue;
         }
 
@@ -174,7 +189,6 @@ function buildRequest(action, options) {
         v: PROTOCOL,
         action,
         cwd: process.cwd(),
-        path: options.path,
         query: options.query,
         detail: options.detail,
         kind: options.kind,
@@ -184,8 +198,16 @@ function buildRequest(action, options) {
         timing: options.timing || undefined,
     };
 
+    const setPaths = (values) => {
+        if (values.length === 1) {
+            request.path = values[0];
+        } else if (values.length > 1) {
+            request.paths = values;
+        }
+    };
+
     // How positionals combine is the one thing the flags cannot express: a query is a phrase, a selector
-    // list is comma-joined (the engine splits at top-level commas), and a target is a single path.
+    // list is comma-joined (the engine splits at top-level commas), and a target is one or more paths.
     if (action === "search" || action === "show" || action === "usages") {
         if (positionals.length > 0) {
             if (request.query !== undefined) {
@@ -198,26 +220,18 @@ function buildRequest(action, options) {
         if (request.query === undefined) {
             usage(`${action} needs ${action === "search" ? "a query" : "a symbol"}`);
         }
+
+        setPaths(options.paths);
     } else if (action === "digest" || action === "flow") {
-        if (positionals.length > 1) {
-            usage(`${action} takes at most one path`);
-        }
-
-        if (positionals.length === 1 && request.path !== undefined) {
-            usage("give the path once: positionally or with --path");
-        }
-
-        request.path = positionals[0] ?? request.path;
+        setPaths([...positionals, ...options.paths]);
     } else if (action === "deps") {
-        if (positionals.length > 1) {
+        const paths = [...positionals, ...options.paths];
+
+        if (paths.length > 1) {
             usage("deps takes one file");
         }
 
-        if (positionals.length === 1 && request.path !== undefined) {
-            usage("give the file once: positionally or with --path");
-        }
-
-        request.path = positionals[0] ?? request.path;
+        setPaths(paths);
 
         if (request.path === undefined) {
             usage("deps needs a file, e.g. outline deps src/index.ts");
@@ -234,10 +248,15 @@ function buildRequest(action, options) {
 
     if (
         request.detail !== undefined &&
+        request.detail !== "files" &&
         request.detail !== "signatures" &&
         request.detail !== "full"
     ) {
-        usage("--detail takes signatures or full");
+        usage("--detail takes files, signatures, or full");
+    }
+
+    if (request.detail === "files" && action !== "digest") {
+        usage("--detail files applies to digest");
     }
 
     if (request.within !== undefined && action !== "search" && action !== "usages") {

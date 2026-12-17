@@ -15,7 +15,10 @@ One agent-facing command, `outline`, with six actions:
 
 Narrowing is a parameter, not an action. `path` takes a literal file or directory, or an rg-style pattern: one
 containing `/` is anchored (`*` is one level, `**` crosses directories), and one without `/` matches the basename
-at any depth. The literal prefix bounds discovery, and the walker applies the pattern, so a scoped pattern does not
+at any depth. Several paths may be named together: `outline digest src/tools src/modules`, or repeated `--path` on
+any path-taking action (`deps` stays one file). Discovery merges their files once, deduplicating overlaps, and the
+header/filter/hints name every path that shaped the result; `within` stays single-path because its anchor is
+resolved relative to one searched root. The literal prefix bounds discovery, and the walker applies the pattern, so a scoped pattern does not
 walk the whole cwd and the 2000-file discovery cap counts *matches* rather than every file under the prefix. The
 post-filter still trims the rare pattern the walker over-collects (a `*` remainder such as `src/*`). `kind` keeps
 one declaration kind for `search`/`digest`, and one occurrence class for `usages`. Both name the active filter in a
@@ -458,7 +461,9 @@ costs what `usages` costs, and imports are cached per `ParsedFile` so an edited 
   top-level call sites · outline(action="flow", path="…") lists them`, or a re-export/comment-only line when it
   holds no calls. The count costs one usage-index pass, and only on the empty path — `src/index.ts` reporting
   "nothing" was the answer that taught an agent the tool does not apply to entrypoints.
-- `digest` degrades to a directory map when the result exceeds the character limit. A **single-file** digest maps
+- `digest --detail=files` asks for the file-level map directly: the directory map with declaration counts, even
+  when the signatures would fit. It is the explicit form of the fallback below and rejects a `kind` filter, since
+  it maps files rather than declarations. `digest` degrades to a directory map when the result exceeds the character limit. A **single-file** digest maps
   the whole tree and pages it, however large the file is. In a **directory** digest, files over 1,500 lines render
   only top-level declarations, so one huge file cannot crowd out the other files' rows; the folded row names the
   count of nested declarations and the single-file call that maps them, because a file wrapped in one namespace or
@@ -801,8 +806,12 @@ selection, the index layout, and the measured build cost (~10 ms per vector on a
 - `test/tools/code/deps.test.ts` — import states across all ten languages, dependents, the pattern rejection, comment and
   string-literal exclusion, and dedupe.
 - `test/tools/code/discovery.test.ts` — path-target parsing, prefix stripping, and the pattern-aware discovery cap.
+- `bin/outline.mjs` also accepts `--flag=value`; `server.test.ts` covers it plus repeated `--path` and
+  `--detail=files`.
 - `test/tools/code/filters.test.ts` — `path` pattern matching (anchored, basenames, braces, no match) and
   `kind` narrowing in search and digest, including the hidden-count notes.
+- `test/tools/code/multi-path.test.ts` — merged discovery across several paths, deduplication, multi-root maps,
+  headers/hints, the missing-second-path error, and the single-path `within` guard.
 - `test/tools/code/actions.test.ts` — digest/search/show/usages against C++/HIP `MemoryCodeSource` fixtures.
 - `test/tools/code/blocks.test.ts` — the `block` kind: the literal-plus-callback discriminator and what it
   rejects, the nested test tree, `show` on a suite vs a case, title search, usage grouping, duplicate titles,

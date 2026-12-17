@@ -8,7 +8,15 @@ import {
 } from "./body";
 import type { CommentBlock } from "./comment-blocks";
 import { collectCommentHits } from "./comment-search";
-import { discoverFiles, filterPathTarget, parsePathTarget, patternWithinTarget } from "./discovery";
+import {
+    commonTargetRoot,
+    discoverTargets,
+    paramPathInputs,
+    resolvePathTargets,
+    targetPatterns,
+    targetsLabel,
+    type PathTargetSpec,
+} from "./discovery";
 import {
     bodyThenFooter,
     declarationKindCounts,
@@ -167,17 +175,31 @@ export async function runSearch(
         };
     }
 
-    const target = parsePathTarget(params.path);
-    const root = source.resolvePath(target.base);
-    const scope = target.pattern ?? source.displayPath(root);
+    const inputs = paramPathInputs(params) ?? ["."];
+
+    if (inputs.length > 1 && params.within !== undefined) {
+        return {
+            text: "# within takes one path; drop extra paths or search one path at a time",
+            files: 0,
+            parseErrors: 0,
+            truncated: false,
+            matches: 0,
+        };
+    }
+
+    let specs: PathTargetSpec[] = [];
+    const discovery = await timing.measure("discover", async () => {
+        specs = await resolvePathTargets(source, inputs);
+        return await discoverTargets(source, specs, signal);
+    });
+    const scope = targetsLabel(source, specs);
+    const patternLabel = targetPatterns(specs);
+    const anyPattern = patternLabel !== undefined;
+    const root = specs[0]?.root ?? source.resolvePath(".");
+    const semanticRoot = commonTargetRoot(specs);
+    const namedScope = inputs.join(", ");
     const limit = params.limit ?? DEFAULT_CHAR_LIMIT;
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
-
-    await source.assertReadable(root);
-
-    const discovery = await timing.measure("discover", () =>
-        discoverFiles(source, root, signal, patternWithinTarget(target)),
-    );
 
     if (discovery.unsupportedRoot) {
         return {
@@ -191,7 +213,7 @@ export async function runSearch(
 
     if (discovery.files.length === 0) {
         return {
-            text: `# search ${quotedForMessage(query)} in ${scope} · ${target.pattern === undefined ? "no supported source files" : "no files match"}`,
+            text: `# search ${quotedForMessage(query)} in ${scope} · ${anyPattern ? "no files match" : "no supported source files"}`,
             files: 0,
             parseErrors: 0,
             truncated: false,
@@ -199,30 +221,15 @@ export async function runSearch(
         };
     }
 
-    const targeted = filterPathTarget(discovery.files, source, target);
-
-    if (targeted.files.length === 0) {
-        return {
-            text: bodyThenFooter(
-                [`# search ${quotedForMessage(query)} in ${scope} · no files match`],
-                [discovery.truncated ? discoveryCapNote() : ""],
-            ),
-            files: 0,
-            parseErrors: 0,
-            truncated: discovery.truncated,
-            matches: 0,
-        };
-    }
-
     const batch = await timing.measure("parse", () =>
-        loadParsedFiles(source, targeted.files, signal),
+        loadParsedFiles(source, discovery.files, signal),
     );
-    timing.recordLoad(batch, targeted.files.length);
+    timing.recordLoad(batch, discovery.files.length);
     const parsedAll = batch.parsed.toSorted((left, right) => left.path.localeCompare(right.path));
     const resolution =
         params.within === undefined
             ? undefined
-            : await withinResolution(source, root, target.pattern, signal, timing);
+            : await withinResolution(source, root, specs[0]?.target.pattern, signal, timing);
     const scoped =
         params.within === undefined
             ? undefined
@@ -232,7 +239,7 @@ export async function runSearch(
                       root,
                       raw: params.within ?? "",
                       parsed: parsedAll,
-                      files: resolution ?? discovery.files,
+                      files: resolution ?? discovery.targets[0]?.discovery.files ?? discovery.files,
                       signal,
                   }),
               );
@@ -344,7 +351,7 @@ export async function runSearch(
                   leads,
                   parsed,
                   source,
-                  root,
+                  semanticRoot,
                   query,
                   discovery.truncated,
                   [...literalRows, ...standaloneBody, ...commentRows, ...fuzzyHits],
@@ -379,8 +386,8 @@ export async function runSearch(
     const commentOnPage = literalOnPage.filter((hit) => hit.tier === TIER_COMMENT).length;
     const approximate = fuzzyHits.length > 0;
     const filter = filterNote({
-        path: target.pattern,
-        pathHidden: targeted.hidden,
+        path: patternLabel,
+        pathHidden: discovery.hidden,
         kind,
         kindHidden: hiddenTotal,
         kindCounts: kind === undefined ? undefined : declarationKindCounts(parsed),
@@ -399,7 +406,7 @@ export async function runSearch(
                 [
                     `# ${reason} ${quotedForMessage(query)} in ${scope} · ${fileCount(parsed.length)} · ${languages}`,
                 ],
-                [defaultScopeNote(params.path), filter, within],
+                [defaultScopeNote(namedScope), filter, within],
             ),
             files: parsed.length,
             parseErrors,
@@ -459,7 +466,7 @@ export async function runSearch(
     const next = nextOffsetNote(fitted, params);
     // Related rows are guesses, not matches: a search with no literal row still needs to say that the default scan
     // skipped ignored paths, or the guesses read as the whole answer.
-    const scopeNote = scopeNoteFor(params, literalTotal);
+    const scopeNote = scopeNoteFor(namedScope, literalTotal);
     const text = bodyThenFooter([fitted.text], [next, scopeNote, ...footer, ...hint]);
 
     return {
@@ -1299,8 +1306,8 @@ function declarationTag(declaration: Declaration): string {
  * shapes are not questions and skip it — a typo of an identifier (the corrected name is the answer, and precise
  * evidence outranks a similarity guess) and a one-character query (a substring request, not a topic).
  */
-function scopeNoteFor(params: CodeToolParams, literalTotal: number): string | undefined {
-    return literalTotal === 0 ? defaultScopeNote(params.path) : undefined;
+function scopeNoteFor(namedScope: string, literalTotal: number): string | undefined {
+    return literalTotal === 0 ? defaultScopeNote(namedScope) : undefined;
 }
 
 function wantsRelatedChannel(query: ParsedQuery, fuzzyCount: number): boolean {

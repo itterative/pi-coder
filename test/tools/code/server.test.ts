@@ -148,6 +148,29 @@ describe("outline request parsing", () => {
         expect(parseOutlineRequest("not json")).toContain("not JSON");
     });
 
+    it("accepts repeatable paths as a string array", () => {
+        const request = parseOutlineRequest(
+            JSON.stringify({
+                v: OUTLINE_PROTOCOL_VERSION,
+                action: "digest",
+                cwd: "/tmp/project",
+                paths: ["src", "lib"],
+            }),
+        );
+
+        expect(typeof request === "string" ? "" : request.paths).toEqual(["src", "lib"]);
+        expect(
+            parseOutlineRequest(
+                JSON.stringify({
+                    v: OUTLINE_PROTOCOL_VERSION,
+                    action: "digest",
+                    cwd: "/tmp/project",
+                    paths: ["src", 2],
+                }),
+            ),
+        ).toContain("paths must be an array of strings");
+    });
+
     it("confines a working directory to a root, and escapes are refused", () => {
         expect(isWithinRoots("/tmp/project/src", ["/tmp/project"])).toBe(true);
         expect(isWithinRoots("/tmp/project", ["/tmp/project"])).toBe(true);
@@ -171,6 +194,36 @@ describe("outline command", () => {
         expect(result.status).toBe(0);
         expect(result.stdout).toContain("auth.ts");
         expect(result.stdout).toContain("Auth");
+    });
+
+    it("accepts --flag=value and the explicit files detail", async () => {
+        root = makeRoot();
+        await serve(root);
+
+        const signatures = await cli(["digest", "src", "--detail=signatures"], root);
+        const files = await cli(["digest", "src", "--detail=files"], root);
+
+        expect(signatures.status).toBe(0);
+        expect(signatures.stdout).toContain("Auth");
+        expect(files.status).toBe(0);
+        expect(files.stdout).toContain("detail=files · file map with declaration counts");
+        expect(files.stdout).toContain("auth.ts");
+    });
+
+    it("accepts multiple positional paths on digest and repeated --path on search", async () => {
+        root = makeRoot();
+        await serve(root);
+
+        const digest = await cli(["digest", "src", "README.md"], root);
+        const search = await cli(["search", "login", "--path", "src", "--path=README.md"], root);
+
+        expect(digest.status).toBe(0);
+        expect(digest.stdout).toContain("# digest src, README.md");
+        expect(digest.stdout).toContain("auth.ts");
+        expect(digest.stdout).toContain("README.md");
+        expect(search.status).toBe(0);
+        expect(search.stdout).toContain("in src, README.md");
+        expect(search.stdout).toContain("auth.ts");
     });
 
     it("answers search with the phrase as a positional and the path as an option", async () => {
@@ -252,6 +305,16 @@ describe("outline command", () => {
 
         expect(result.status).toBe(1);
         expect(result.stdout).toContain("outside this session's readable roots");
+    });
+
+    it("names the missing second path rather than the first", async () => {
+        root = makeRoot();
+        await serve(root);
+
+        const result = await cli(["digest", "src", "missing-dir"], root);
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain("# no such path: missing-dir");
     });
 
     it("reports an action error on stdout and exits non-zero", async () => {

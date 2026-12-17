@@ -50,7 +50,10 @@ honest boundary is "no identifier or doc comment spells it out", not "no such co
   the container header** (`class ListViewComponent · 8 member(s) · 13 non-public hidden (detail=full lists all)`),
   because the member count is what a caller repeats as the class's shape.
 - **Narrowing is a parameter.** A `path` pattern and `kind` narrow the discovered set (`deps` takes a literal file);
-  `# filter:` names them and any hidden count (`outline-tool/search.md`). A zero-hit under the default scope adds
+  `# filter:` names them and any hidden count (`outline-tool/search.md`). Several paths may be supplied together
+  (`outline digest a b`, or repeated `--path`); discovery merges them once, deduplicates files, and labels the
+  result with every path. `within` stays single-path because its anchor is relative to one searched root. A
+  zero-hit under the default scope adds
   `# note: the default scan skips ignored paths (…); pass path= to search one`, because a named path is scanned
   literally while the cwd scan honors ignore files.
 
@@ -61,8 +64,9 @@ and build/out/cmake-build/third_party/generated ignored. A single-file digest ma
 large the file is; in a directory digest, files over 1,500 lines render top-level declarations only so one huge file
 cannot crowd out the other rows, and the fold names the nested count plus the single-file call that maps them — a file
 wrapped in one namespace or class otherwise maps to a row with no members. digest degrades to a directory map over the
-limit. Scanning `.` honors ignore files; an explicitly named subdirectory is literal, so ignored fixtures stay
-reachable. C/C++ `#define` and Rust `macro_rules!` are `macro` declarations (signature the first line, body the value
+limit. `detail=files` is the explicit file-level map (the same directory map with declaration counts) even when the
+signatures would fit; it rejects `kind`, since it maps files rather than declarations. Scanning `.` honors ignore
+files; an explicitly named subdirectory is literal, so ignored fixtures stay reachable. C/C++ `#define` and Rust `macro_rules!` are `macro` declarations (signature the first line, body the value
 or first rule) at file scope, because the preprocessor is textual; every preprocessor branch is indexed, so
 `kind=macro`, `show`, and literal body search all reach them. With a directory `path`, `show` pairs headers with
 definitions and lists same-signature definitions across files — a digest row's `:start-end` is the span to `read`.

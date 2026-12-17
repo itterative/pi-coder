@@ -1,4 +1,4 @@
-import { parsePathTarget } from "./discovery";
+import { MissingPathError, paramPathInputs, parsePathTarget } from "./discovery";
 import { runDeps } from "./deps";
 import { runDigest } from "./digest";
 import { runFlow } from "./flow";
@@ -46,7 +46,7 @@ async function runAction(
 ): Promise<CodeActionResult> {
     const base = {
         action: params.action,
-        path: params.path ?? ".",
+        path: params.path ?? params.paths?.join(", ") ?? ".",
         source: source.kind,
     };
 
@@ -61,6 +61,12 @@ async function runAction(
 
     if (kindProblem !== undefined) {
         return { text: kindProblem, details: { ...base, files: 0 } };
+    }
+
+    const detailProblem = detailMismatch(params.action, params.detail, params.kind);
+
+    if (detailProblem !== undefined) {
+        return { text: detailProblem, details: { ...base, files: 0 } };
     }
 
     switch (params.action) {
@@ -171,6 +177,27 @@ function kindMismatch(action: CodeAction, kind: KindFilter | undefined): string 
     return `# kind applies to digest, search, and usages, not ${action}`;
 }
 
+/** `detail=files` is a file-level map, so it belongs to digest and takes no declaration kind filter. */
+function detailMismatch(
+    action: CodeAction,
+    detail: CodeToolParams["detail"],
+    kind: KindFilter | undefined,
+): string | undefined {
+    if (detail !== "files") {
+        return undefined;
+    }
+
+    if (action !== "digest") {
+        return `# detail=files applies to digest, not ${action}`;
+    }
+
+    if (kind !== undefined) {
+        return "# detail=files maps files, not declarations; drop kind or use --detail=signatures";
+    }
+
+    return undefined;
+}
+
 /**
  * A failure the engine can explain, in its own words.
  *
@@ -179,7 +206,14 @@ function kindMismatch(action: CodeAction, kind: KindFilter | undefined): string 
  * Everything else still reports the raw message, because an unexpected failure must not be dressed up as
  * a normal result.
  */
-export function failureText(params: { action: string; path?: string }, error: unknown): string {
+export function failureText(
+    params: { action: string; path?: string; paths?: string[] },
+    error: unknown,
+): string {
+    if (error instanceof MissingPathError) {
+        return `# no such path: ${error.requested} · check the spelling, or outline digest <its parent>`;
+    }
+
     const message = messageOf(error);
     const code = (error as { code?: unknown }).code;
     // A local `fs` error carries `code: "ENOENT"`. The container protocol sends only the message, with the code inside
@@ -189,7 +223,8 @@ export function failureText(params: { action: string; path?: string }, error: un
 
     if (missing) {
         // The pattern's literal prefix is what actually failed to resolve, so name that rather than the pattern.
-        const requested = parsePathTarget(params.path).base;
+        const inputs = paramPathInputs(params);
+        const requested = parsePathTarget(inputs?.[0]).base;
 
         return `# no such path: ${requested} · check the spelling, or outline digest <its parent>`;
     }

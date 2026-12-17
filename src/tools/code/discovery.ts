@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { MAX_FILES, isSupportedPath, languageForPath, matchesGlob } from "./languages";
 import { expandHomePath, type CodeSource } from "./source";
+import type { CodeToolParams } from "./types";
 
 /** The characters rg treats as making a path a pattern rather than a literal target. */
 const GLOB_META = /[*?[{]/;
@@ -101,6 +102,194 @@ export interface Discovery {
     truncated: boolean;
     unsupportedRoot: boolean;
     unsupportedFiles: number;
+}
+
+/** A missing target named by the caller, so the failure text can name the path that actually failed. */
+export class MissingPathError extends Error {
+    constructor(readonly requested: string) {
+        super(`no such path: ${requested}`);
+        this.name = "MissingPathError";
+    }
+}
+
+/** One resolved `path` argument: the parsed target and the absolute root discovery scans. */
+export interface PathTargetSpec {
+    /** The argument as the caller wrote it. */
+    input: string;
+    target: PathTarget;
+    root: string;
+}
+
+/** The `path` values a request supplied, accepting both the single and repeatable spellings. */
+export function paramPathInputs(
+    params: Pick<CodeToolParams, "path" | "paths">,
+): string[] | undefined {
+    if (params.paths !== undefined && params.paths.length > 0) {
+        return params.paths;
+    }
+
+    return params.path !== undefined ? [params.path] : undefined;
+}
+
+/** Resolve every requested path, naming the missing target in the same words as a single-path call. */
+export async function resolvePathTargets(
+    source: CodeSource,
+    inputs: readonly string[],
+): Promise<PathTargetSpec[]> {
+    const specs: PathTargetSpec[] = [];
+
+    for (const input of inputs) {
+        const target = parsePathTarget(input);
+        const root = source.resolvePath(target.base);
+
+        try {
+            await source.assertReadable(root);
+        } catch (error) {
+            if (isMissingPathError(error)) {
+                throw new MissingPathError(target.base);
+            }
+
+            throw error;
+        }
+
+        specs.push({ input, target, root });
+    }
+
+    return specs;
+}
+
+function isMissingPathError(error: unknown): boolean {
+    const code = (error as { code?: unknown }).code;
+    const message = error instanceof Error ? error.message : String(error);
+
+    return code === "ENOENT" || message.includes("ENOENT") || message.includes("not found");
+}
+
+/** A target's label for headers and hints: the pattern when it is one, otherwise its display path. */
+export function targetLabel(source: CodeSource, spec: PathTargetSpec): string {
+    return spec.target.pattern ?? source.displayPath(spec.root);
+}
+
+/** All target labels joined for a header or filter line. */
+export function targetsLabel(source: CodeSource, specs: readonly PathTargetSpec[]): string {
+    return specs.map((spec) => targetLabel(source, spec)).join(", ");
+}
+
+/** The patterns among the targets, for `# filter:` lines that name what narrowed the discovery. */
+export function targetPatterns(specs: readonly PathTargetSpec[]): string | undefined {
+    const patterns = specs.flatMap((spec) =>
+        spec.target.pattern === undefined ? [] : [spec.target.pattern],
+    );
+
+    return patterns.length === 0 ? undefined : patterns.join(", ");
+}
+
+/** One target's discovery result, kept so labels and unsupported-root accounting stay per path. */
+export interface TargetDiscovery {
+    spec: PathTargetSpec;
+    discovery: Discovery;
+    files: string[];
+    hidden: number;
+}
+
+/** The union of a request's targets: files are deduplicated and capped once across all of them. */
+export interface MultiDiscovery extends Discovery {
+    targets: TargetDiscovery[];
+    hidden: number;
+}
+
+export async function discoverTargets(
+    source: CodeSource,
+    specs: readonly PathTargetSpec[],
+    signal?: AbortSignal,
+    options: {
+        /** When set, narrow each target with `candidateFiles` instead of walking all files. */
+        selectors?: readonly string[];
+        /** Set to false to apply a pattern only in the post-filter, preserving a caller's old discovery path. */
+        walkerPattern?: boolean;
+    } = {},
+): Promise<MultiDiscovery> {
+    const targets: TargetDiscovery[] = [];
+    const combined = new Set<string>();
+    let hidden = 0;
+    let truncated = false;
+    let unsupportedFiles = 0;
+
+    for (const spec of specs) {
+        signal?.throwIfAborted();
+
+        const pattern =
+            options.walkerPattern === false ? undefined : patternWithinTarget(spec.target);
+        const discovery =
+            options.selectors === undefined
+                ? await discoverFiles(source, spec.root, signal, pattern)
+                : await candidateFiles(source, spec.root, options.selectors, signal, pattern);
+        const filtered = filterPathTarget(discovery.files, source, spec.target);
+
+        hidden += filtered.hidden;
+        unsupportedFiles += discovery.unsupportedFiles;
+        truncated ||= discovery.truncated;
+
+        for (const file of filtered.files) {
+            combined.add(path.resolve(file));
+        }
+
+        targets.push({ spec, discovery, files: filtered.files, hidden: filtered.hidden });
+    }
+
+    const files = Array.from(combined).sort();
+
+    if (files.length > MAX_FILES) {
+        files.length = MAX_FILES;
+        truncated = true;
+    }
+
+    return {
+        files,
+        hidden,
+        truncated,
+        unsupportedRoot:
+            targets.length > 0 && targets.every((entry) => entry.discovery.unsupportedRoot),
+        unsupportedFiles,
+        rootIsFile: targets.length > 0 && targets.every((entry) => entry.discovery.rootIsFile),
+        targets,
+    };
+}
+
+/**
+ * The deepest directory that contains every target root.
+ *
+ * Multi-path semantic search uses one index root; the common ancestor is still under the workspace root when
+ * the targets are, so the existing index is borrowed rather than rebuilt per path.
+ */
+export function commonTargetRoot(specs: readonly PathTargetSpec[]): string {
+    if (specs.length === 0) {
+        return ".";
+    }
+
+    if (specs.length === 1) {
+        return specs[0]?.root ?? ".";
+    }
+
+    const parts = specs.map((spec) => spec.root.split(path.sep));
+    const first = parts[0] ?? [];
+    let length = first.length;
+
+    for (const candidate of parts.slice(1)) {
+        let shared = 0;
+
+        while (
+            shared < length &&
+            shared < candidate.length &&
+            first[shared] === candidate[shared]
+        ) {
+            shared += 1;
+        }
+
+        length = shared;
+    }
+
+    return first.slice(0, length).join(path.sep) || path.sep;
 }
 
 /** Every supported file below a path, with the same bound for a file and a directory target. */

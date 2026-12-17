@@ -69,6 +69,18 @@ describe("outline command hints", () => {
         );
     });
 
+    it("renders multiple paths in the same spelling the CLI accepts", () => {
+        expect(outlineCommand({ action: "digest", paths: ["src/a", "src/b"] })).toBe(
+            "outline digest src/a src/b",
+        );
+        expect(outlineCommand({ action: "search", query: "peer", paths: ["src/a", "src/b"] })).toBe(
+            "outline search peer --path src/a --path src/b",
+        );
+        expect(outlineCommand({ action: "flow", paths: ["src/a", "src/b"], query: "Auth" })).toBe(
+            "outline flow src/a src/b --query Auth",
+        );
+    });
+
     it("quotes what the shell would otherwise change", () => {
         expect(quote("src/a.ts")).toBe("src/a.ts");
         expect(quote("peer table")).toBe("'peer table'");

@@ -1,12 +1,20 @@
 import path from "node:path";
 
-import { discoverFiles, filterPathTarget, parsePathTarget, patternWithinTarget } from "./discovery";
+import {
+    discoverTargets,
+    paramPathInputs,
+    resolvePathTargets,
+    targetLabel,
+    targetPatterns,
+    targetsLabel,
+    type PathTargetSpec,
+    type TargetDiscovery,
+} from "./discovery";
 import {
     bodyThenFooter,
     counted,
     declarationKindCounts,
     declarationLine,
-    discoveryCapNote,
     filterNote,
     isDefinitionTagged,
     nextOffsetNote,
@@ -46,15 +54,15 @@ export async function runDigest(
     const detail: CodeDetail = params.detail ?? "signatures";
     const limit = params.limit ?? DEFAULT_CHAR_LIMIT;
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
-    const target = parsePathTarget(params.path);
-    const root = source.resolvePath(target.base);
-    const scope = target.pattern ?? source.displayPath(root);
-
-    await source.assertReadable(root);
-
-    const discovery = await timing.measure("discover", () =>
-        discoverFiles(source, root, signal, patternWithinTarget(target)),
-    );
+    const inputs = paramPathInputs(params) ?? ["."];
+    let specs: PathTargetSpec[] = [];
+    const discovery = await timing.measure("discover", async () => {
+        specs = await resolvePathTargets(source, inputs);
+        return await discoverTargets(source, specs, signal);
+    });
+    const scope = targetsLabel(source, specs);
+    const patternLabel = targetPatterns(specs);
+    const anyPattern = patternLabel !== undefined;
 
     if (discovery.unsupportedRoot) {
         return {
@@ -67,31 +75,17 @@ export async function runDigest(
 
     if (discovery.files.length === 0) {
         return {
-            text: `# digest ${scope} · ${target.pattern === undefined ? "no supported source files" : "no files match"}`,
+            text: `# digest ${scope} · ${anyPattern ? "no files match" : "no supported source files"}`,
             files: 0,
             parseErrors: 0,
             truncated: false,
         };
     }
 
-    const targeted = filterPathTarget(discovery.files, source, target);
-
-    if (targeted.files.length === 0) {
-        return {
-            text: bodyThenFooter(
-                [`# digest ${scope} · no files match`],
-                [discovery.truncated ? discoveryCapNote() : ""],
-            ),
-            files: 0,
-            parseErrors: 0,
-            truncated: discovery.truncated,
-        };
-    }
-
     const batch = await timing.measure("parse", () =>
-        loadParsedFiles(source, targeted.files, signal),
+        loadParsedFiles(source, discovery.files, signal),
     );
-    timing.recordLoad(batch, targeted.files.length);
+    timing.recordLoad(batch, discovery.files.length);
     const parsed = batch.parsed.toSorted((left, right) => left.path.localeCompare(right.path));
     const parseErrors = parsed.reduce((total, file) => total + file.parseErrors, 0);
 
@@ -115,6 +109,46 @@ export async function runDigest(
     const languages = languagesOf(parsed);
     const kind =
         params.kind !== undefined && isDeclarationKind(params.kind) ? params.kind : undefined;
+
+    if (detail === "files") {
+        if (kind !== undefined) {
+            return {
+                text: "# detail=files maps files, not declarations; drop kind or use --detail=signatures",
+                files: parsed.length,
+                parseErrors,
+                truncated: discovery.truncated,
+            };
+        }
+
+        const filter = filterNote({ path: patternLabel, pathHidden: discovery.hidden });
+        const map = renderDirectoryMap(
+            source,
+            discovery.targets,
+            parsed,
+            limit,
+            scope,
+            "detail=files · file map with declaration counts",
+        );
+
+        return {
+            text: bodyThenFooter(
+                [map ?? ""],
+                [
+                    digestFooter(
+                        batch.tooLarge,
+                        discovery.unsupportedFiles,
+                        discovery.truncated,
+                        parseErrors,
+                        filter,
+                    ),
+                ],
+            ),
+            files: parsed.length,
+            parseErrors,
+            truncated: discovery.truncated,
+        };
+    }
+
     // A single-file digest is the caller asking what is in this file, so a large file still renders its tree and
     // pages; only a directory digest folds a large file to its roots, where the row is an index entry and the other
     // files' rows share the page.
@@ -137,8 +171,8 @@ export async function runDigest(
         }
     }
     const filter = filterNote({
-        path: target.pattern,
-        pathHidden: targeted.hidden,
+        path: patternLabel,
+        pathHidden: discovery.hidden,
         kind,
         kindHidden,
         kindCounts: kind === undefined ? undefined : declarationKindCounts(parsed),
@@ -197,11 +231,11 @@ export async function runDigest(
     if (!fits && !discovery.rootIsFile && kind === undefined) {
         const map = renderDirectoryMap(
             source,
-            root,
+            discovery.targets,
             parsed,
             limit,
             scope,
-            target.pattern !== undefined,
+            `declarations exceed the ${limit}-char limit; showing the map with declaration counts`,
         );
 
         if (map !== undefined) {
@@ -605,6 +639,48 @@ const SMALL_MAP_FILES = 8;
 
 function renderDirectoryMap(
     source: CodeSource,
+    targets: readonly TargetDiscovery[],
+    parsed: readonly ParsedFile[],
+    limit: number,
+    scope: string,
+    reason: string,
+): string | undefined {
+    if (targets.length <= 1) {
+        const target = targets[0];
+
+        if (target === undefined) {
+            return renderFlatMap(
+                `# digest ${scopeLabel(scope)} · ${counted(parsed.length, "file")} · ${reason}`,
+                [],
+            );
+        }
+
+        if (target.discovery.rootIsFile) {
+            return renderFlatMap(
+                `# digest ${scopeLabel(scope)} · ${counted(parsed.length, "file")} · ${reason}`,
+                parsed.map((file) => ({
+                    label: source.displayPath(file.path),
+                    declarations: file.all.length,
+                })),
+            );
+        }
+
+        return renderSingleRootMap(
+            source,
+            target.spec.root,
+            parsed,
+            limit,
+            scope,
+            target.spec.target.pattern !== undefined,
+            reason,
+        );
+    }
+
+    return renderMultiRootMap(source, targets, parsed, limit, scope, reason);
+}
+
+function renderSingleRootMap(
+    source: CodeSource,
     root: string,
     parsed: readonly ParsedFile[],
     limit: number,
@@ -616,6 +692,7 @@ function renderDirectoryMap(
      * directory at all and `list-view.ts (74)` was the whole answer to a pattern that started with `src/tui/`.
      */
     namedByPath: boolean,
+    reason: string,
 ): string | undefined {
     const directories = new Map<string, MapDirectory>();
     const rootFiles: MapFile[] = [];
@@ -669,7 +746,7 @@ function renderDirectoryMap(
     }
 
     const displayRoot = source.displayPath(root);
-    const header = `# digest ${scopeLabel(scope)} · ${counted(parsed.length, "file")} · declarations exceed the ${limit}-char limit; showing the map with declaration counts`;
+    const header = `# digest ${scopeLabel(scope)} · ${counted(parsed.length, "file")} · ${reason}`;
     const namedDirect =
         rootFiles.length +
         Array.from(directories.values()).reduce((total, dir) => total + dir.direct.length, 0);
@@ -723,6 +800,197 @@ function renderDirectoryMap(
 
     const rootSorted = rootFiles.toSorted(compareMapFiles);
     const rootShown = emitNameLines(nameLines(rootSorted.map(mapFileLabel)), budget);
+    const shown = emitDirectoryNames(sortedDirs, budget);
+
+    const lines = [header];
+
+    if (rootFiles.length > 0) {
+        lines.push(
+            `.  ${counted(rootFiles.length, "file")}`,
+            ...rootShown.map((line) => line.text),
+        );
+        appendMoreNote(lines, rootSorted.length, rootShown);
+    }
+
+    sortedDirs.forEach((dir, index) => {
+        lines.push(...(blocks[index] ?? []), ...(shown[index] ?? []).map((line) => line.text));
+        appendMoreNote(lines, dir.direct.length, shown[index] ?? []);
+    });
+
+    lines.push(...notes);
+
+    return lines.join("\n");
+}
+
+/**
+ * A map over several targets: each target root is a directory block, and names share one budget so a large first
+ * path cannot crowd out the others.
+ */
+function renderMultiRootMap(
+    source: CodeSource,
+    targets: readonly TargetDiscovery[],
+    parsed: readonly ParsedFile[],
+    limit: number,
+    scope: string,
+    reason: string,
+): string {
+    const header = `# digest ${scopeLabel(scope)} · ${counted(parsed.length, "file")} · ${reason}`;
+    const byPath = new Map(parsed.map((file) => [file.path, file]));
+    const directories: MapDirectory[] = [];
+    const loose: MapFile[] = [];
+    const deeperCandidates: Array<{ label: string; files: number }> = [];
+
+    for (const target of targets) {
+        const files = target.files
+            .map((file) => byPath.get(path.resolve(file)))
+            .filter((file): file is ParsedFile => file !== undefined);
+
+        if (files.length === 0) {
+            continue;
+        }
+
+        const label = targetLabel(source, target.spec);
+
+        if (target.discovery.rootIsFile) {
+            for (const file of files) {
+                loose.push({
+                    label: source.displayPath(file.path),
+                    declarations: file.all.length,
+                });
+            }
+
+            continue;
+        }
+
+        const namedByPath = target.spec.target.pattern !== undefined;
+        const dir: MapDirectory = {
+            name: label,
+            files: files.length,
+            languages: new Set(files.map((file) => file.language)),
+            direct: [],
+            children: new Map(),
+        };
+
+        for (const file of files) {
+            const relative = path.relative(target.spec.root, file.path);
+
+            if (relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+                loose.push({
+                    label: source.displayPath(file.path),
+                    declarations: file.all.length,
+                });
+
+                continue;
+            }
+
+            const parts = relative.split(path.sep);
+            const entry: MapFile = {
+                label: namedByPath
+                    ? mapLabelFromRoot(source, target.spec.root, file.path)
+                    : (parts.at(-1) ?? relative),
+                declarations: file.all.length,
+            };
+
+            if (parts.length <= 1) {
+                dir.direct.push(entry);
+
+                continue;
+            }
+
+            const child = parts[0] ?? "";
+
+            if (child.length > 0) {
+                dir.children.set(child, (dir.children.get(child) ?? 0) + 1);
+            }
+        }
+
+        for (const [child, count] of dir.children) {
+            deeperCandidates.push({ label: joinDisplay(label, child), files: count });
+        }
+
+        directories.push(dir);
+    }
+
+    if (directories.length === 0) {
+        return renderFlatMap(
+            header,
+            loose.map((file) => ({
+                label: file.label,
+                declarations: file.declarations,
+            })),
+        );
+    }
+
+    const sortedDirs = directories.toSorted(
+        (left, right) => right.files - left.files || left.name.localeCompare(right.name),
+    );
+    const deeper = deeperCandidates
+        .toSorted(
+            (left, right) => right.files - left.files || left.label.localeCompare(right.label),
+        )
+        .slice(0, 3)
+        .map((entry) => outlineCommand({ action: "digest", path: entry.label }));
+    const notes = [
+        "# names: file (declarations) · dir/ files",
+        deeper.length === 0 ? "" : `# deeper: ${deeper.join(" · ")}`,
+    ].filter((line) => line.length > 0);
+    const namedDirs = sortedDirs.filter((dir) => dir.direct.length > 0).length;
+    const budget = {
+        remaining:
+            limit -
+            header.length -
+            notes.reduce((sum, line) => sum + line.length + 1, 0) -
+            NAME_NOTE_RESERVE * Math.min(Math.max(namedDirs, 1), 20),
+    };
+    const blocks = sortedDirs.map((dir) => directoryBlock(dir));
+
+    for (const block of blocks) {
+        for (const line of block) {
+            budget.remaining -= line.length + 1;
+        }
+    }
+
+    const shown = emitDirectoryNames(sortedDirs, budget);
+    const lines = [header];
+
+    if (loose.length > 0) {
+        const sortedLoose = loose.toSorted(
+            (left, right) =>
+                right.declarations - left.declarations || left.label.localeCompare(right.label),
+        );
+        const looseShown = emitNameLines(nameLines(sortedLoose.map(mapFileLabel)), budget);
+
+        lines.push(...looseShown.map((line) => line.text));
+        appendMoreNote(lines, sortedLoose.length, looseShown);
+    }
+
+    sortedDirs.forEach((dir, index) => {
+        lines.push(...(blocks[index] ?? []), ...(shown[index] ?? []).map((line) => line.text));
+        appendMoreNote(lines, dir.direct.length, shown[index] ?? []);
+    });
+
+    lines.push(...notes);
+
+    return lines.join("\n");
+}
+
+/** What a block could not name, said where its names stopped. */
+function appendMoreNote(lines: string[], total: number, shown: readonly NameLine[]): void {
+    const named = shown.reduce((sum, line) => sum + line.count, 0);
+
+    // A list that never started is not a partial list: `tui/ 31 files` already says the names were dropped.
+    if (named === 0 || named >= total) {
+        return;
+    }
+
+    lines.push(`  # … ${total - named} more`);
+}
+
+/** Spread directory names across one packed line per sweep so no large directory starves the rest. */
+function emitDirectoryNames(
+    sortedDirs: readonly MapDirectory[],
+    budget: { remaining: number },
+): NameLine[][] {
     const packed = sortedDirs.map((dir) =>
         nameLines(dir.direct.toSorted(compareMapFiles).map(mapFileLabel)),
     );
@@ -749,36 +1017,7 @@ function renderDirectoryMap(
         }
     }
 
-    const lines = [header];
-
-    if (rootFiles.length > 0) {
-        lines.push(
-            `.  ${counted(rootFiles.length, "file")}`,
-            ...rootShown.map((line) => line.text),
-        );
-        appendMoreNote(lines, rootSorted.length, rootShown);
-    }
-
-    sortedDirs.forEach((dir, index) => {
-        lines.push(...(blocks[index] ?? []), ...(shown[index] ?? []).map((line) => line.text));
-        appendMoreNote(lines, dir.direct.length, shown[index] ?? []);
-    });
-
-    lines.push(...notes);
-
-    return lines.join("\n");
-}
-
-/** What a block could not name, said where its names stopped. */
-function appendMoreNote(lines: string[], total: number, shown: readonly NameLine[]): void {
-    const named = shown.reduce((sum, line) => sum + line.count, 0);
-
-    // A list that never started is not a partial list: `tui/ 31 files` already says the names were dropped.
-    if (named === 0 || named >= total) {
-        return;
-    }
-
-    lines.push(`  # … ${total - named} more`);
+    return shown;
 }
 
 /** Fill one bucket from its packed lines, stopping at the budget. */

@@ -24,7 +24,7 @@ export const OUTLINE_ENDPOINT_ENV = "PI_CODER_OUTLINE_SOCKET";
 export const OUTLINE_STATUS_KEY = "outline";
 
 /** Protocol version. A mismatch is a stale CLI behind an updated extension, not a parse error. */
-export const OUTLINE_PROTOCOL_VERSION = 1;
+export const OUTLINE_PROTOCOL_VERSION = 2;
 
 /** One shot per connection: a CLI call opens, sends one line, and reads one line back. */
 export const OUTLINE_MAX_REQUEST_BYTES = 64 * 1024;
@@ -109,6 +109,13 @@ export function parseOutlineRequest(line: string): OutlineRequest | string {
         }
     }
 
+    if (
+        record.paths !== undefined &&
+        (!Array.isArray(record.paths) || record.paths.some((entry) => typeof entry !== "string"))
+    ) {
+        return "# outline: paths must be an array of strings";
+    }
+
     for (const key of ["limit", "offset"]) {
         if (record[key] !== undefined && typeof record[key] !== "number") {
             return `# outline: ${key} must be a number`;
@@ -120,6 +127,7 @@ export function parseOutlineRequest(line: string): OutlineRequest | string {
         action: record.action,
         cwd: path.resolve(record.cwd),
         path: record.path as string | undefined,
+        paths: record.paths as string[] | undefined,
         query: record.query as string | undefined,
         detail: record.detail as CodeDetail | undefined,
         limit: record.limit as number | undefined,

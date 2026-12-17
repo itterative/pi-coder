@@ -2,9 +2,12 @@ import path from "node:path";
 
 import {
     candidateFiles,
-    filterPathTarget,
-    parsePathTarget,
-    patternWithinTarget,
+    discoverTargets,
+    paramPathInputs,
+    resolvePathTargets,
+    targetPatterns,
+    targetsLabel,
+    type PathTargetSpec,
 } from "./discovery";
 import {
     blockLineStarts,
@@ -82,31 +85,30 @@ export async function runShow(
     }
 
     const selectors = requested.map(parseSelector);
-    const target = parsePathTarget(params.path);
-    const root = source.resolvePath(target.base);
-    const scope = target.pattern ?? source.displayPath(root);
+    const inputs = paramPathInputs(params) ?? ["."];
+    let specs: PathTargetSpec[] = [];
+    const discovery = await timing.measure("discover", async () => {
+        specs = await resolvePathTargets(source, inputs);
+        return await discoverTargets(source, specs, signal, { selectors: requested });
+    });
+    const scope = targetsLabel(source, specs);
+    const patternLabel = targetPatterns(specs);
+    const namedScope = inputs.join(", ");
+    const roots = specs.map((spec) => spec.root);
     const matchedSelectors = new Set<number>();
 
-    await source.assertReadable(root);
-
-    const candidates = await timing.measure("discover", () =>
-        candidateFiles(source, root, requested, signal, patternWithinTarget(target)),
-    );
-    const targeted = filterPathTarget(candidates.files, source, target);
-    const discovery = { ...candidates, files: targeted.files };
-
     if (discovery.files.length === 0) {
-        const filter = filterNote({ path: target.pattern, pathHidden: targeted.hidden });
+        const filter = filterNote({ path: patternLabel, pathHidden: discovery.hidden });
 
         return {
             text:
-                target.pattern === undefined
+                patternLabel === undefined
                     ? notFound(
                           scope,
                           requested,
-                          await elsewhereNote(source, root, requested, signal, timing),
+                          await elsewhereNote(source, roots, requested, signal, timing),
                           [],
-                          defaultScopeNote(params.path),
+                          defaultScopeNote(namedScope),
                       )
                     : bodyThenFooter(
                           [`# not found: ${requested.join(", ")} in ${scope} · no files match`],
@@ -163,10 +165,10 @@ export async function runShow(
     const missing = requested.filter((_, index) => !matchedSelectors.has(index));
 
     if (matches.length === 0) {
-        const elsewhere = await elsewhereNote(source, root, missing, signal, timing);
+        const elsewhere = await elsewhereNote(source, roots, missing, signal, timing);
 
         return {
-            text: notFound(scope, requested, elsewhere, hintNotes, defaultScopeNote(params.path)),
+            text: notFound(scope, requested, elsewhere, hintNotes, defaultScopeNote(namedScope)),
             files: files.length,
             parseErrors: sumParseErrors(files),
             truncated: discovery.truncated,
@@ -192,7 +194,7 @@ export async function runShow(
     const header = bodyThenFooter([summary, ...legend], notes);
     const limit = params.limit ?? DEFAULT_CHAR_LIMIT;
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
-    const filter = filterNote({ path: target.pattern, pathHidden: targeted.hidden });
+    const filter = filterNote({ path: patternLabel, pathHidden: discovery.hidden });
     const ambiguous = groups.length > AMBIGUITY_LIMIT || hasMultipleDefinitionFiles(groups, fileOf);
 
     if (ambiguous) {
@@ -240,7 +242,7 @@ export async function runShow(
     const fitted = renderWithinBudget(header, texts, limit, bodyOffset, { headings: true });
     const note = matchNote(groups, selectors);
     const partial = partialHintNote(selectors, groups);
-    const elsewhere = await elsewhereNote(source, root, missing, signal, timing);
+    const elsewhere = await elsewhereNote(source, roots, missing, signal, timing);
     // Every requested symbol reports its outcome. A missing one used to vanish entirely as soon as another one
     // resolved, and the caller cannot tell that from "not reached".
     const absent =
@@ -1040,7 +1042,7 @@ const ELSEWHERE_LOCATIONS = 3;
  */
 async function elsewhereNote(
     source: CodeSource,
-    root: string,
+    roots: readonly string[],
     missing: readonly string[],
     signal: AbortSignal | undefined,
     timing: CallTiming,
@@ -1050,10 +1052,16 @@ async function elsewhereNote(
     }
 
     const cwd = source.resolvePath(".");
-    const candidates = root === cwd ? [] : [path.dirname(root), cwd];
-    const roots = Array.from(new Set(candidates)).filter((candidate) => candidate !== root);
+    const searched = new Set(roots);
+    const candidates = roots.flatMap((root) => (root === cwd ? [] : [path.dirname(root)]));
 
-    for (const searchRoot of roots) {
+    candidates.push(cwd);
+
+    const searchRoots = Array.from(new Set(candidates)).filter(
+        (candidate) => !searched.has(candidate),
+    );
+
+    for (const searchRoot of searchRoots) {
         const lines = await locateIn(source, searchRoot, missing, signal, timing);
 
         if (lines.length > 0) {

@@ -3,8 +3,13 @@ import type { CodeTiming } from "./timing";
 /** The questions the outline tool answers. */
 export type CodeAction = "digest" | "search" | "show" | "usages" | "deps" | "flow";
 
-/** How much of a declaration the caller wants. */
-export type CodeDetail = "signatures" | "full";
+/**
+ * How much of a declaration the caller wants.
+ *
+ * `digest --detail=files` is the file-level map (the directory map with declaration counts); it is the explicit
+ * form of the map a large directory digest falls back to, and applies to `digest` only.
+ */
+export type CodeDetail = "files" | "signatures" | "full";
 
 /** The occurrence classes the usages action can report. */
 export const USAGE_KINDS = ["def", "call", "ref"] as const;
@@ -150,6 +155,8 @@ export interface CodeToolParams {
     action: CodeAction;
     /** A literal file or directory, or an rg-style pattern matched against the workspace path. */
     path?: string;
+    /** Several path targets; takes precedence over `path` when the caller names more than one. */
+    paths?: string[];
     /**
      * `search`: the phrase. `show`/`usages`: one or more selectors, split at top-level commas so a comma in an
      * overload selector survives.

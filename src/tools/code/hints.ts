@@ -11,9 +11,8 @@ import type { CodeToolParams } from "./types";
  */
 export function outlineCommand(params: OutlineHintParams): string {
     const words = ["outline", params.action];
-    const target = positionalTarget(params);
 
-    if (target !== undefined) {
+    for (const target of positionalTargets(params)) {
         words.push(quote(target));
     }
 
@@ -27,8 +26,17 @@ export function outlineCommand(params: OutlineHintParams): string {
 /** The params a hint can render, narrowed to the fields the actions actually pass. */
 export type OutlineHintParams = Pick<
     CodeToolParams,
-    "action" | "path" | "query" | "detail" | "limit" | "offset" | "kind" | "within"
+    "action" | "path" | "paths" | "query" | "detail" | "limit" | "offset" | "kind" | "within"
 >;
+
+/** Every target the call names, in the order it named them. */
+function pathTargets(params: OutlineHintParams): string[] {
+    if (params.paths !== undefined && params.paths.length > 0) {
+        return params.paths;
+    }
+
+    return params.path === undefined ? [] : [params.path];
+}
 
 /** Whether the action takes its query or selector list as the positional argument. */
 function queryIsPositional(params: OutlineHintParams): boolean {
@@ -38,11 +46,15 @@ function queryIsPositional(params: OutlineHintParams): boolean {
 /**
  * Where the target goes on the command line.
  *
- * `search`, `show`, and `usages` take a query or a selector list as their positional, so their `path` is an
- * option. `deps` and `flow` take the path itself. `digest` takes an optional path.
+ * `search`, `show`, and `usages` take a query or a selector list as their positional, so their paths are
+ * options. `deps`, `flow`, and `digest` take their paths as positionals.
  */
-function positionalTarget(params: OutlineHintParams): string | undefined {
-    return queryIsPositional(params) ? params.query : params.path;
+function positionalTargets(params: OutlineHintParams): string[] {
+    if (queryIsPositional(params)) {
+        return params.query === undefined ? [] : [params.query];
+    }
+
+    return pathTargets(params);
 }
 
 /** The options, in a fixed order so two hints for the same call are byte-identical. */
@@ -54,8 +66,10 @@ function optionFlags(params: OutlineHintParams): Array<[string, string]> {
         flags.push(["--query", params.query]);
     }
 
-    if (positionalIsQuery && params.path !== undefined) {
-        flags.push(["--path", params.path]);
+    if (positionalIsQuery) {
+        for (const target of pathTargets(params)) {
+            flags.push(["--path", target]);
+        }
     }
 
     if (params.detail !== undefined) {
