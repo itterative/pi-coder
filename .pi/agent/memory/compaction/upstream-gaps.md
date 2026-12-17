@@ -16,9 +16,9 @@ Detail companion to the `compaction` memory. Each row is a limitation upstream, 
   `AgentMessage`/`CompactionPreparation` types are derived in `types.ts` from `SessionBeforeCompactEvent`.
 - pi's `appendMessage` doc comment references an `appendBranchSummary()` that **does not exist**, so the append API
   cannot rebuild `branch_summary` (or `label`/`session_info`) entries. Stage 1 no longer uses that path:
-  `buildSpanSession` seeds the span with `SessionManager.inMemory(cwd, undefined, entries)`, which loads every entry
-  type. `skippedEntries` is retained for the trace record but is always 0, so the `skippedEntries > 0` guard in the
-  count tiers (`sizing.md`) is now inert.
+  `buildSessionProjection` projects every entry type directly, and `sizingEntries` turns each resolved message into
+  a `message` row (rows with no message are dropped). `skippedEntries` is retained for the trace record but is
+  always 0, so the `skippedEntries > 0` guard in the count tiers (`sizing.md`) is now inert.
 - `ctx.getSystemPrompt()` includes pi-coder's injected `<memory_system>`/`<scratchpad_system>` blocks, because it
   reflects the `before_agent_start` augmentation — but it reads `agent.state.systemPrompt`, which only equals the
   request path's prompt *during* a run. That divergence is why a compaction outside a run sees the 12,817-char base

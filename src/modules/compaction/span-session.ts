@@ -87,9 +87,10 @@ export function sizingEntries(entries: readonly ProjectedSpanEntry[]): SessionEn
 
         messages.forEach((message, index) => {
             sized.push({
-                ...sourceEntry,
-                id: index === 0 ? sourceEntry.id : `${sourceEntry.id}#${String(index)}`,
                 type: "message",
+                id: index === 0 ? sourceEntry.id : `${sourceEntry.id}#${String(index)}`,
+                parentId: sourceEntry.parentId,
+                timestamp: sourceEntry.timestamp,
                 message,
             });
         });

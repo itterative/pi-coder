@@ -129,7 +129,7 @@ Two guards, each found by a test that failed for a reason worth keeping:
 
 - **`skippedEntries > 0` disqualifies the ledger too**, by the same guard that disqualifies `keptEntry`: a row
   stage 1 could not copy would make our span narrower than the stored rows imply, so every number built from those
-  rows over-sizes the request. Seeding loads every entry type, so the field is always 0 and the guard cannot fire;
+  rows over-sizes the request. The projection supplies every entry type, so the field is always 0 and the guard cannot fire;
   it remains the invariant the ledger relies on. The defect was not hypothetical — when the head's anchor *is* the cut entry,
   `head + rows` reproduces that entry's prompt count exactly (the range subtracted to solve the head is the range
   charged back as rows), so the ledger handed back the very number `exact-cut` was disqualified from using and the fit

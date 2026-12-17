@@ -1,6 +1,10 @@
 import path from "node:path";
 
-import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import {
+    SessionManager,
+    buildSessionProjection,
+    type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -10,7 +14,7 @@ import {
     countSpanTokens,
     estimateAnchoredSpanTokens,
 } from "../../../src/modules/compaction/native-request";
-import { spanContextEntries } from "../../../src/modules/compaction/span-session";
+import { sizingEntries, stageOneSpanEntries } from "../../../src/modules/compaction/span-session";
 
 /**
  * Sizing measured against a real provider's numbers, not against fixtures' claims about them.
@@ -84,12 +88,12 @@ function storedTokens(entries: SessionEntry[]): number {
 
 /** The span the recorded run read: everything before the cut, sliced the way the module slices it. */
 function recordedSpan(entries: SessionEntry[]): SessionEntry[] {
-    const cut = spanContextEntries(entries, FIRST_KEPT);
+    const cut = stageOneSpanEntries(buildSessionProjection(entries), FIRST_KEPT);
     // `cutFound` is the whole difference between a long span and an uncut one, so a fixture that lost the cut
     // would silently size a body nobody sent.
     expect(cut.cutFound).toBe(true);
 
-    return cut.entries;
+    return sizingEntries(cut.entries);
 }
 
 function branch(): SessionEntry[] {

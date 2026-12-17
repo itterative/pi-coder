@@ -127,9 +127,10 @@ rather than from a chars/4 estimate this crude (`pipeline.md`, serializer).
 
 ## A missing cut point (gap 8, CLOSED 2026-09-06)
 
-If `preparation.firstKeptEntryId` is not on the path, `spanContextEntries` returned everything and stage 1 silently
-stopped truncating — full price, and a checkpoint overlapping the messages that survive. `spanContextEntries` now returns
-`{ entries, cutFound }` and stage 1's attempt record carries `cutFound`, because no other field can recover the fact: an
+If `preparation.firstKeptEntryId` is not on the projected path, `stageOneSpanEntries` returns every projected entry
+and stage 1 silently stopped truncating — full price, and a checkpoint overlapping the messages that survive. It
+returns `{ entries, cutFound }` and stage 1's attempt record carries `cutFound`, because no other field can recover
+the fact: an
 uncut span and a merely long one carry identical counts, and the prefix record's `truncated` compares our message count
 against a *reference's* depth, so a shallow reference prints the same shape with nothing wrong. That made
 `span-not-truncated` an inference, and the report now treats it as one (the one-fact-one-flag rule again). The attempt

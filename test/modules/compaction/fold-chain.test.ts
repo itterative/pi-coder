@@ -1,6 +1,7 @@
 import {
     SessionManager,
     buildContextEntries as piBuildContextEntries,
+    buildSessionProjection as piBuildSessionProjection,
     type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
@@ -11,7 +12,7 @@ import {
     estimateAnchoredSpanTokens,
     promptAndTotalTokens,
 } from "../../../src/modules/compaction/native-request";
-import { spanContextEntries } from "../../../src/modules/compaction/span-session";
+import { sizingEntries, stageOneSpanEntries } from "../../../src/modules/compaction/span-session";
 import {
     fixturePath,
     nativeAttempts,
@@ -91,7 +92,11 @@ function isCompaction(entry: SessionEntry): entry is Extract<SessionEntry, { typ
     return entry.type === "compaction";
 }
 
-function foldWindows(): { fold: CompactionEntry; resolved: SessionEntry[] }[] {
+function foldWindows(): {
+    fold: CompactionEntry;
+    resolved: SessionEntry[];
+    projection: ReturnType<typeof piBuildSessionProjection>;
+}[] {
     const entries = SessionManager.open(SESSION_FIXTURE).getEntries() as SessionEntry[];
     const folds = entries.filter(isCompaction);
 
@@ -100,12 +105,11 @@ function foldWindows(): { fold: CompactionEntry; resolved: SessionEntry[] }[] {
         const prior = entries.slice(0, index);
         // The fold's own parent is the leaf that was current when compaction ran. Reconstructing the path any
         // other way would silently follow a branch this session navigated away from, which it did several times.
-        const resolved = piBuildContextEntries(
-            prior,
-            (fold as { parentId?: string | null }).parentId ?? null,
-        );
+        const leafId = (fold as { parentId?: string | null }).parentId ?? null;
+        const resolved = piBuildContextEntries(prior, leafId);
+        const projection = piBuildSessionProjection(prior, leafId);
 
-        return { fold, resolved };
+        return { fold, resolved, projection };
     });
 }
 
@@ -118,7 +122,7 @@ describe("recorded three-fold session", () => {
         expect(attempts).toHaveLength(3);
 
         for (const [index, window] of windows.entries()) {
-            const cut = spanContextEntries(window.resolved, window.fold.firstKeptEntryId);
+            const cut = stageOneSpanEntries(window.projection, window.fold.firstKeptEntryId);
             // `cutFound` on every fold, matching the recorded field: a boundary that named no row would read as
             // a merely long span everywhere else, which is the gap 8 failure.
             expect(cut.cutFound, `fold ${String(index)}`).toBe(true);
@@ -131,11 +135,13 @@ describe("recorded three-fold session", () => {
         const attempts = traceAttempts();
 
         for (const index of [0, 2]) {
-            const { fold, resolved } = windows[index];
+            const { fold, resolved, projection } = windows[index];
             const recorded = attempts[index];
             const boundary = countBoundary(resolved);
             const counted = countSpanTokens({
-                spanEntries: spanContextEntries(resolved, fold.firstKeptEntryId).entries,
+                spanEntries: sizingEntries(
+                    stageOneSpanEntries(projection, fold.firstKeptEntryId).entries,
+                ),
                 keptEntry: resolved.find((entry) => entry.id === fold.firstKeptEntryId),
                 boundary,
                 extraTokens: 0,
@@ -154,8 +160,8 @@ describe("recorded three-fold session", () => {
     it("reproduces the fold the guard saved: five expired counts, and a 3.8x error if they had been believed", () => {
         const [first, second] = foldWindows();
         const recorded = traceAttempts()[1];
-        const { fold, resolved } = second;
-        const span = spanContextEntries(resolved, fold.firstKeptEntryId).entries;
+        const { fold, resolved, projection } = second;
+        const span = sizingEntries(stageOneSpanEntries(projection, fold.firstKeptEntryId).entries);
 
         // With the guard: nothing in this window is usable, so sizing falls to the heuristic and says so.
         const guarded = countSpanTokens({
@@ -194,9 +200,11 @@ describe("recorded three-fold session", () => {
         // The third fold: 22 rows rejected as pre-boundary, and the sizing still came out exact to 0.09%,
         // because the boundary row itself was a post-fold reply. `stale=` therefore counts rejections, never
         // trouble - a reader who took it as a failure signal would chase the wrong thing.
-        const { fold, resolved } = windows[2];
+        const { fold, resolved, projection } = windows[2];
         const counted = countSpanTokens({
-            spanEntries: spanContextEntries(resolved, fold.firstKeptEntryId).entries,
+            spanEntries: sizingEntries(
+                stageOneSpanEntries(projection, fold.firstKeptEntryId).entries,
+            ),
             keptEntry: resolved.find((entry) => entry.id === fold.firstKeptEntryId),
             boundary: countBoundary(resolved),
             extraTokens: 0,
@@ -245,7 +253,9 @@ describe("recorded three-fold session", () => {
         const windows = foldWindows();
 
         for (const [index, window] of windows.entries()) {
-            const span = spanContextEntries(window.resolved, window.fold.firstKeptEntryId).entries;
+            const span = sizingEntries(
+                stageOneSpanEntries(window.projection, window.fold.firstKeptEntryId).entries,
+            );
             const boundary = countBoundary(window.resolved);
             const liveInSpan = span.filter((entry) => {
                 const { total } = promptAndTotalTokens(entry);

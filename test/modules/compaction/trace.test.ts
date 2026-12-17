@@ -868,9 +868,11 @@ describe("compaction trace", () => {
 
         it("records which condition refused core's boundary, and which instrument sized each side", async () => {
             // The post-fold branch with the shipped keep budget: 8,400 tokens of live context cannot retain 20,000,
-            // so every position fails the keep check and the walk must abstain - which is the case that used to say
-            // nothing beyond two equal ids. It also proves the ledger answered at all of them: the tally has no
-            // `count-expired` in it, because the route that refuses an expired count was never the last one asked.
+            // so every candidate the projection kept fails the keep check and the walk must abstain - which is the
+            // case that used to say nothing beyond two equal ids. It also proves the ledger answered at all of them:
+            // the tally has no `count-expired` in it, because the route that refuses an expired count was never the
+            // last one asked. The row below the fold window is gone from the resolved sizing view before the walk
+            // starts, so there is no `outside-span-window` position left to reject here.
             const fields = await nativeFields(
                 build({
                     responses: [checkpoint],
@@ -885,10 +887,7 @@ describe("compaction trace", () => {
             expect(fields.cutMovedRows).toBe(0);
             expect(fields.cutProposedRejection).toBe("tail-under-keep-budget");
             expect(fields.cutKeepRecentTokens).toBe(20_000);
-            expect(fields.cutRejections).toMatchObject({
-                "tail-under-keep-budget": 3,
-                "outside-span-window": 1,
-            });
+            expect(fields.cutRejections).toEqual({ "tail-under-keep-budget": 3 });
             // An abstaining walk reports no chosen span and no basis - absent, not zero, the same rule every other
             // number in this file follows.
             expect(fields.cutSpanTokens).toBeUndefined();

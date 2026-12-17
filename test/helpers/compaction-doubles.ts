@@ -9,6 +9,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import {
     buildContextEntries as piBuildContextEntries,
+    buildSessionProjection as piBuildSessionProjection,
     type ExtensionContext,
     type ExtensionUIContext,
     type FileOperations,
@@ -235,6 +236,7 @@ export function compactionMarker(
     input: {
         at: string;
         firstKeptEntryId: string;
+        parentId?: string | null;
         tokensBefore?: number;
         summary?: string;
         /**
@@ -251,7 +253,7 @@ export function compactionMarker(
     return {
         type: "compaction",
         id,
-        parentId: null,
+        parentId: input.parentId ?? null,
         timestamp: input.at,
         summary: input.summary ?? "a checkpoint of what was dropped",
         firstKeptEntryId: input.firstKeptEntryId,
@@ -333,22 +335,26 @@ export function postFoldBranch(): SessionEntry[] {
     ]);
     const fold = compactionMarker("f1", {
         at: "2026-01-01T00:00:02.000Z",
+        parentId: "a1",
         firstKeptEntryId: "a1",
         summary: "s".repeat(400),
     });
-    const after = messageChain([
-        {
-            id: "a2",
-            at: "2026-01-01T00:00:03.000Z",
-            message: assistantMessage({ text: "editing", usage: countedUsage(5_000, 300) }),
-        },
-        { id: "u3", at: "2026-01-01T00:00:04.000Z", message: userMessage("keep going") },
-        {
-            id: "a4",
-            at: "2026-01-01T00:00:05.000Z",
-            message: assistantMessage({ text: "done", usage: countedUsage(8_000, 400) }),
-        },
-    ]);
+    const after = messageChain(
+        [
+            {
+                id: "a2",
+                at: "2026-01-01T00:00:03.000Z",
+                message: assistantMessage({ text: "editing", usage: countedUsage(5_000, 300) }),
+            },
+            { id: "u3", at: "2026-01-01T00:00:04.000Z", message: userMessage("keep going") },
+            {
+                id: "a4",
+                at: "2026-01-01T00:00:05.000Z",
+                message: assistantMessage({ text: "done", usage: countedUsage(8_000, 400) }),
+            },
+        ],
+        "f1",
+    );
 
     return [...before, fold, ...after];
 }
@@ -359,8 +365,9 @@ export function postFoldBranch(): SessionEntry[] {
  */
 export function messageChain(
     items: Array<{ id: string; message: ContextMessage; at?: string }>,
+    startParentId: string | null = null,
 ): SessionEntry[] {
-    let parentId: string | null = null;
+    let parentId: string | null = startParentId;
     return items.map((item) => {
         const entry = messageEntry(item.id, item.message, parentId, item.at ?? ENTRY_TIMESTAMP);
         parentId = item.id;
@@ -584,6 +591,13 @@ export function createCompactionHarness(input: CompactionHarnessInput): Compacti
         return await next();
     });
 
+    const leafId = (): string | null => {
+        if (input.branchThrows) {
+            throw input.branchThrows;
+        }
+        return branch.length > 0 ? branch[branch.length - 1].id : null;
+    };
+
     const ctx = stubContext({
         cwd: input.cwd,
         model: input.model ?? stubModel(),
@@ -592,13 +606,19 @@ export function createCompactionHarness(input: CompactionHarnessInput): Compacti
         ui: stubUi({ notify: input.notify ?? (() => {}) }),
         getSystemPrompt: () => input.systemPrompt ?? "the live system prompt",
         sessionManager: stubSessionManager({
-            // The two members the compaction module calls unguarded. `buildContextEntries()` is pi's own
-            // resolution of the branch, so a fixture cannot drift from what a real session reports.
+            // The unguarded members the compaction module calls. Both builders are pi's own, so a fixture cannot
+            // drift from what a real session reports.
             buildContextEntries: () => {
                 if (input.branchThrows) {
                     throw input.branchThrows;
                 }
                 return piBuildContextEntries(branch);
+            },
+            buildSessionProjection: () => {
+                if (input.branchThrows) {
+                    throw input.branchThrows;
+                }
+                return piBuildSessionProjection(branch, leafId());
             },
             getBranch: () => {
                 if (input.branchThrows) {
@@ -608,12 +628,7 @@ export function createCompactionHarness(input: CompactionHarnessInput): Compacti
             },
             // pi's leaf is the last entry on the current branch, so a fixture derives it the same way
             // rather than inventing an id the chain could never match.
-            getLeafId: () => {
-                if (input.branchThrows) {
-                    throw input.branchThrows;
-                }
-                return branch.length > 0 ? branch[branch.length - 1].id : null;
-            },
+            getLeafId: leafId,
             getSessionId: () => input.sessionId ?? "session-1",
         }),
         getContextUsage: () => input.contextUsage,

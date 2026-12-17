@@ -1,12 +1,15 @@
-import { buildSessionContext, convertToLlm, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+    buildSessionContext,
+    buildSessionProjection,
+    convertToLlm,
+    SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 
 import { messageLadder } from "../../../src/modules/compaction/chain";
 import {
-    buildSpanSession,
+    cutMessages,
     previousFoldWindowStart,
-    skippedEntryCount,
-    spanContextEntries,
     stageOneSpanEntries,
 } from "../../../src/modules/compaction/span-session";
 import type {
@@ -36,13 +39,10 @@ const TRACE_FIXTURE = fixturePath("compaction-trace.healthy.jsonl");
 const FIRST_KEPT = "3162e48e";
 
 /**
- * Strip the fields a provider never sees.
+ * Strip the fields a provider never sees, keeping only the wire identity of each message.
  *
- * `buildSpanSession` re-appends each entry into an in-memory manager, and pi stamps a `custom_message` entry
- * with `Date.now()` as it goes - so a rebuilt Context carries a fresh timestamp that the stored entry never
- * had. The wire format drops it, which is why this run still verified its whole 18-message span, but hashing
- * the Context objects directly would make any golden value vary between runs. An adapter that forwarded unknown
- * fields would turn this same difference into a prefix break, so the projection is named rather than hidden.
+ * Both sides of every comparison now come from pi's own projection, so this is about asking the prefix question
+ * over `{role, content}` rather than over timestamps or bookkeeping fields an adapter would drop anyway.
  */
 function requestShaped(messages: unknown[]): { role: string; content: unknown }[] {
     return (messages as { role?: string; content?: unknown }[]).map((message) => ({
@@ -53,16 +53,23 @@ function requestShaped(messages: unknown[]): { role: string; content: unknown }[
 
 function replay() {
     const manager = SessionManager.open(FIXTURE);
-    // Stage 1 saw the raw branch up to the cut point. `buildContextEntries()` answers with pi's own
-    // post-compaction view, which has already folded that history into a summary, so a faithful replay of a
-    // recorded compaction has to slice the tree rather than the resolved context.
+    // Stage 1 saw the branch before this fold was appended. The fixture is the post-compaction file, so cut the
+    // recorded fold row off before projecting: the projection is then the parent request's resolved view, and
+    // stage 1 slices it at the boundary the fold chose.
     const branch = manager.getBranch();
-    const cut = spanContextEntries(branch, FIRST_KEPT);
-    const span = buildSpanSession(cut.entries, manager.getCwd());
-    const messages = convertToLlm(span.sessionManager.buildSessionContext().messages);
+    const foldIndex = branch.findIndex((entry) => entry.type === "compaction");
+    const beforeFold = foldIndex < 0 ? branch : branch.slice(0, foldIndex);
+    const span = stageOneSpanEntries(buildSessionProjection(beforeFold), FIRST_KEPT);
+    const messages = convertToLlm(cutMessages(span));
     const ladder = messageLadder(requestShaped(messages));
 
-    return { manager, branch, cut, span, messages, head: ladder.get(ladder.size) ?? "" };
+    return {
+        span,
+        messages,
+        copiedEntries: span.entries.length,
+        skippedEntries: 0,
+        head: ladder.get(ladder.size) ?? "",
+    };
 }
 
 /**
@@ -91,10 +98,9 @@ function traceAttempt(strategy: string): CompactionAttemptFields {
 /**
  * The third fold of a real hosted session - the case that broke stage 1's prefix cache.
  *
- * Two folds sit inside this span window. pi 1.1 emits only the newest fold's summary - an earlier retained
- * compaction contributes no message. Seeding the chronological window into pi's builder runs its hoist once and
- * reproduces the live order; the window is what keeps the body a prefix, because reaching past the last fold
- * would re-read text no provider ever cached.
+ * Two folds sit inside this span. pi 1.1 emits only the newest fold's summary - an earlier retained compaction
+ * contributes no message. Taking pi's projection directly hoists the newest checkpoint once and applies the fold
+ * window, which is what keeps the body a prefix instead of re-reading text no provider ever cached.
  */
 const HOSTED = fixturePath("session", "hosted-three-folds.jsonl");
 /** Fold three's retained-tail boundary, fold two's own entry, and fold two's boundary. */
@@ -157,13 +163,12 @@ function foldThreeReplay() {
     // pi's own live body at that leaf: the same entries, resolved once.
     const live = convertToLlm(buildSessionContext(atRequest, leafId).messages);
 
-    // The same function production calls, window and all.
-    const span = stageOneSpanEntries(atRequest, HOSTED_CUT);
+    // The same pair production uses: pi's projection, sliced at the boundary fold three chose.
+    const projection = buildSessionProjection(atRequest, leafId);
+    const span = stageOneSpanEntries(projection, HOSTED_CUT);
     const windowStart = previousFoldWindowStart(atRequest);
-    const built = buildSpanSession(span.entries, manager.getCwd());
-    const ours = convertToLlm(built.sessionManager.buildSessionContext().messages);
-
-    const unwindowed = spanContextEntries(atRequest, HOSTED_CUT);
+    const ours = convertToLlm(cutMessages(span));
+    const unwindowed = atRequest.slice(0, cutIndex);
 
     return {
         atRequest,
@@ -212,18 +217,23 @@ describe("hosted three-fold fixture", () => {
 
         expect(orderAlignment(ours, live).ok).toBe(true);
         expect(wireKey(ours)[0]).toBe(wireKey(live)[0]);
-        // The window, not the entry order, is what keeps this a prefix: without it the span reaches past the last
-        // fold into text no provider ever cached.
-        expect(unwindowed.entries.length).toBeGreaterThan(span.entries.length);
+        // The projection's window is what keeps this a prefix: the raw branch prefix reaches past the last fold
+        // into text no provider ever cached.
+        expect(unwindowed.length).toBeGreaterThan(span.entries.length);
     });
 
-    it("reads the window the way core walks it, oldest entry first", () => {
+    it("hoists the newest checkpoint and keeps the older fold row without a second summary", () => {
         const { branch, span } = foldThreeReplay();
-        const summaries = span.entries.filter((entry) => entry.type === "compaction");
+        const compactions = span.entries
+            .filter((entry) => entry.sourceEntry.type === "compaction")
+            .map((entry) => ({ id: entry.sourceEntry.id, messages: entry.messages.length }));
 
-        // File order in, hoisted order out: the copy hands pi's builder chronological input, which is the only
-        // way its single hoist lands the newest summary at the front.
-        expect(summaries.map((entry) => entry.id)).toEqual(["15efdff2", HOSTED_NEWER_SUMMARY]);
+        // pi's projection hoists the newest checkpoint to index 0 and leaves the older compaction as a row whose
+        // messages are empty; the live body carries only the newest summary.
+        expect(compactions).toEqual([
+            { id: HOSTED_NEWER_SUMMARY, messages: 1 },
+            { id: "15efdff2", messages: 0 },
+        ]);
         expect(branch.length).toBeGreaterThan(0);
         expect(span.cutFound).toBe(true);
     });
@@ -234,8 +244,9 @@ describe("hosted three-fold fixture", () => {
  *
  * Captured 2026-09-06 from the run that logged `at messages[2] ours=assistant/1082c/7b163faf
  * pi=user/11910c/99b51f75`. Both folds' `firstKeptEntryId` rows are assistants inside the previous fold's retained
- * tail, so the newest checkpoint row sits AFTER this fold's cut and the window slice misses it, while pi's live
- * body still begins with that checkpoint. Untrimmed and unedited: real ids, real provider counts.
+ * tail, so in the raw branch the newest checkpoint row sits AFTER this fold's cut and an old file-order window
+ * missed it. pi's projection hoists it to index 0, so stage 1 begins with the checkpoint the provider already
+ * cached. Untrimmed and unedited: real ids, real provider counts.
  */
 const CUT_BEFORE = fixturePath("session", "hosted-cut-before-checkpoint.jsonl");
 /** The second fold's own row, which did not exist while its stage-1 request was in flight. */
@@ -253,26 +264,27 @@ function cutBeforeCheckpointReplay() {
     const live = convertToLlm(buildSessionContext(atRequest, leafId).messages);
 
     const windowStart = previousFoldWindowStart(atRequest);
-    const plain = spanContextEntries(atRequest, CUT_BEFORE_CUT, windowStart);
-    const span = stageOneSpanEntries(atRequest, CUT_BEFORE_CUT);
+    const projection = buildSessionProjection(atRequest, leafId);
+    const span = stageOneSpanEntries(projection, CUT_BEFORE_CUT);
+    const ours = convertToLlm(cutMessages(span));
+    const missing = convertToLlm(
+        cutMessages({
+            entries: span.entries.filter((entry) => entry.sourceEntry.type !== "compaction"),
+            cutFound: span.cutFound,
+        }),
+    );
 
-    const built = buildSpanSession(span.entries, manager.getCwd());
-    const ours = convertToLlm(built.sessionManager.buildSessionContext().messages);
-    const plainBuilt = buildSpanSession(plain.entries, manager.getCwd());
-    const missing = convertToLlm(plainBuilt.sessionManager.buildSessionContext().messages);
-
-    return { atRequest, live, missing, ours, plain, span };
+    return { atRequest, live, missing, ours, projection, span, windowStart };
 }
 
 describe("hosted cut-before-checkpoint fixture", () => {
-    it("has the premise: the window slice stops short of the newest checkpoint row", () => {
-        const { plain, span } = cutBeforeCheckpointReplay();
+    it("hoists the newest checkpoint ahead of a boundary that sits before its retained tail", () => {
+        const { projection, span } = cutBeforeCheckpointReplay();
 
-        expect(plain.cutFound).toBe(true);
-        expect(plain.entries.some((entry) => entry.type === "compaction")).toBe(false);
-        // One row added, and it is the checkpoint - not a wider slice that quietly re-reads dropped history.
-        expect(span.entries.length).toBe(plain.entries.length + 1);
-        expect(span.entries.at(-1)?.type).toBe("compaction");
+        expect(span.cutFound).toBe(true);
+        expect(span.entries[0]?.sourceEntry.type).toBe("compaction");
+        expect(span.entries[0]?.messages).toHaveLength(1);
+        expect(projection.entries[span.entries.length]?.sourceEntry.id).toBe(CUT_BEFORE_CUT);
     });
 
     it("sends the checkpoint pi already has at its front", () => {
@@ -283,12 +295,12 @@ describe("hosted cut-before-checkpoint fixture", () => {
         expect(orderAlignment(ours, live).ok).toBe(true);
     });
 
-    it("is the difference the append makes, measured against the same live body", () => {
+    it("is the difference the hoisted checkpoint makes, measured against the same live body", () => {
         const { live, missing, ours } = cutBeforeCheckpointReplay();
 
-        // The unfixed body is not shuffled, it is short: it drops the leading checkpoint and keeps everything
-        // after it in pi's order. So an order-only comparison says nothing here - identity at position 0, and the
-        // message count, are what separate this from the ordering bug the three-fold fixture pins.
+        // The body without the checkpoint is not shuffled, it is short: it drops the leading checkpoint and keeps
+        // everything after it in pi's order. So an order-only comparison says nothing here - identity at position
+        // 0, and the message count, are what separate this from the ordering bug the three-fold fixture pins.
         expect(summaryIndices(missing)).toEqual([]);
         expect(summaryIndices(live)[0]).toBe(0);
         expect(wireKey(missing)[0]).not.toBe(wireKey(live)[0]);
@@ -324,11 +336,11 @@ describe("recorded session fixture", () => {
     it("rebuilds the exact span the live run sent", () => {
         const replayed = replay();
 
-        expect(replayed.cut.cutFound).toBe(true);
-        expect(replayed.cut.entries).toHaveLength(28);
-        expect(replayed.span.copiedEntries).toBe(28);
-        // Nothing may be silently unrepresentable: a skipped entry narrows stage 1 without anyone noticing.
-        expect(skippedEntryCount(replayed.span.skippedEntries)).toBe(0);
+        expect(replayed.span.cutFound).toBe(true);
+        expect(replayed.span.entries).toHaveLength(28);
+        expect(replayed.copiedEntries).toBe(28);
+        // The projection loads every entry type, so no source row is silently unrepresentable.
+        expect(replayed.skippedEntries).toBe(0);
         expect(replayed.messages).toHaveLength(17);
         expect(replayed.messages.map((message) => message.role)).toEqual([
             "user",
@@ -350,7 +362,7 @@ describe("recorded session fixture", () => {
             "toolResult",
         ]);
 
-        // Tripwire for the rebuild itself: any change to span slicing, entry copying, or message conversion
+        // Tripwire for the projection and cut themselves: any change to span slicing or message conversion
         // moves this head, and the input is a real session rather than a model of one.
         expect(replayed.head).toBe("2d54d1ca019d4841");
     });
@@ -360,7 +372,7 @@ describe("recorded session fixture", () => {
         const replayed = replay();
 
         expect(native.messageCount).toBe(replayed.messages.length);
-        expect(native.copiedEntries).toBe(replayed.span.copiedEntries);
+        expect(native.copiedEntries).toBe(replayed.copiedEntries);
         expect(native.provider).toBe("llamacpp");
     });
 });

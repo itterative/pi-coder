@@ -1,21 +1,21 @@
-import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import {
+    SessionManager,
+    buildSessionProjection,
+    type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 import type { ContextMessage } from "../../../src/modules/compaction/types";
 import { describe, expect, it } from "vitest";
 
 import {
-    buildSpanSession,
+    cutMessages,
     previousFoldWindowStart,
-    skippedEntryCount,
-    spanContextEntries,
+    sizingEntries,
     stageOneSpanEntries,
 } from "../../../src/modules/compaction/span-session";
 import { assistantMessage, toolResultMessage, userMessage } from "../../helpers/compaction-doubles";
 
 /**
  * A branch built through pi's own appends, so every id referenced below is an id pi actually minted.
- *
- * Hand-written ids would not survive: the stage-1 transcript mints its own, and the point of these tests is
- * how resolution behaves across that difference.
  */
 /** pi refuses message-shaped summaries through `appendMessage`, so the fixtures narrow them out. */
 function append(manager: SessionManager, message: ContextMessage): string {
@@ -56,37 +56,40 @@ function rendered(messages: readonly unknown[]): string {
     return JSON.stringify(messages);
 }
 
-describe("stage-1 span transcript", () => {
+describe("stage-1 span projection", () => {
     it("truncates exactly where compaction will keep from", () => {
         const branch = buildBranch();
-        const resolved = branch.manager.buildContextEntries();
-        const cut = spanContextEntries(resolved, branch.tail);
+        const projection = branch.manager.buildSessionProjection();
+        const cut = stageOneSpanEntries(projection, branch.tail);
+        const tailIndex = projection.entries.findIndex(
+            (entry) => entry.sourceEntry.id === branch.tail,
+        );
 
         expect(cut.cutFound).toBe(true);
-        expect(cut.entries.map((entry) => entry.id)).toEqual(
-            resolved.slice(0, resolved.length - 2).map((entry) => entry.id),
+        expect(cut.entries.map((entry) => entry.sourceEntry.id)).toEqual(
+            projection.entries.slice(0, tailIndex).map((entry) => entry.sourceEntry.id),
         );
-        expect(cut.entries.some((entry) => entry.id === branch.tail)).toBe(false);
+        expect(cut.entries.some((entry) => entry.sourceEntry.id === branch.tail)).toBe(false);
+        expect(cut.entries[0]?.sourceEntry.id).toBe(branch.compaction);
     });
 
     it("returns everything when the kept id is not on this path, and says so", () => {
         const branch = buildBranch();
-        const resolved = branch.manager.buildContextEntries();
-        const uncut = spanContextEntries(resolved, "not-an-entry");
+        const projection = branch.manager.buildSessionProjection();
+        const uncut = stageOneSpanEntries(projection, "not-an-entry");
 
         // The length cannot tell an uncut span from a merely long one, which is why the flag exists at all: a
         // caller that only looked at `entries` would send the retained tail again and read it back as normal.
         expect(uncut.cutFound).toBe(false);
-        expect(uncut.entries).toEqual(resolved);
+        expect(uncut.entries).toEqual(projection.entries);
     });
 
-    it("rebuilds pi's resolved context minus the retained tail, previous checkpoint included", () => {
+    it("carries pi's resolved context minus the retained tail, previous checkpoint included", () => {
         const branch = buildBranch();
-        const resolved = branch.manager.buildContextEntries();
-        const cut = spanContextEntries(resolved, branch.tail);
-        const built = buildSpanSession(cut.entries, "/tmp");
+        const projection = branch.manager.buildSessionProjection();
+        const cut = stageOneSpanEntries(projection, branch.tail);
 
-        const text = rendered(built.sessionManager.buildSessionContext().messages);
+        const text = rendered(cutMessages(cut));
         expect(text).toContain("first request");
         expect(text).toContain("file contents here");
         expect(text).toContain("earlier checkpoint");
@@ -94,15 +97,15 @@ describe("stage-1 span transcript", () => {
         expect(text).toContain("run finished quietly");
         expect(text).not.toContain("the retained tail starts here");
         expect(text).not.toContain("and continues");
-        expect(built.copiedEntries).toBe(cut.entries.length);
-        expect(built.skippedEntries).toEqual({});
+        expect(cut.entries).toHaveLength(
+            projection.entries.findIndex((entry) => entry.sourceEntry.id === branch.tail),
+        );
     });
 
     it("keeps the tool call and its result as real messages, not as text", () => {
         const branch = buildBranch();
-        const cut = spanContextEntries(branch.manager.buildContextEntries(), branch.tail);
-        const messages = buildSpanSession(cut.entries, "/tmp").sessionManager.buildSessionContext()
-            .messages;
+        const cut = stageOneSpanEntries(branch.manager.buildSessionProjection(), branch.tail);
+        const messages = cutMessages(cut);
 
         const withCall = messages.find(
             (message) =>
@@ -114,14 +117,12 @@ describe("stage-1 span transcript", () => {
         expect(result?.role === "toolResult" && result.toolName).toBe("read");
     });
 
-    it("reports entry types with no public append instead of failing the compaction", () => {
+    it("projects branch summaries and drops labels from the counted body", () => {
         const branch = buildBranch();
-        const span: SessionEntry[] = branch.manager.buildContextEntries();
-        // pi 0.84 has no public append for branch summaries, and labels reference parent ids.
-        const withUncopyable = [
-            ...span,
+        const entries: SessionEntry[] = [
+            ...branch.manager.getBranch(),
             {
-                type: "branch_summary" as const,
+                type: "branch_summary",
                 id: "bs-1",
                 parentId: branch.tailReply,
                 timestamp: "1970-01-01T00:00:00.000Z",
@@ -129,7 +130,7 @@ describe("stage-1 span transcript", () => {
                 fromId: branch.first,
             },
             {
-                type: "label" as const,
+                type: "label",
                 id: "lb-1",
                 parentId: "bs-1",
                 timestamp: "1970-01-01T00:00:00.000Z",
@@ -137,27 +138,31 @@ describe("stage-1 span transcript", () => {
                 label: "checkpoint",
             },
         ];
-        const built = buildSpanSession(withUncopyable, "/tmp");
+        const projection = buildSessionProjection(entries, "lb-1");
+        const cut = stageOneSpanEntries(projection, "lb-1");
 
-        expect(built.skippedEntries).toEqual({});
-        expect(skippedEntryCount(built.skippedEntries)).toBe(0);
-        expect(built.copiedEntries).toBe(withUncopyable.length);
-        const text = rendered(built.sessionManager.buildSessionContext().messages);
+        expect(cut.cutFound).toBe(true);
+        expect(cut.entries.some((entry) => entry.sourceEntry.id === "bs-1")).toBe(true);
+        const text = rendered(cutMessages(cut));
         expect(text).toContain("a branch that was left behind");
         expect(text).toContain("first request");
+        const sized = sizingEntries(cut.entries);
+        expect(sized.some((entry) => entry.type === "branch_summary")).toBe(true);
+        expect(sized.some((entry) => entry.type === "label")).toBe(false);
     });
 
-    it("loads plain custom entries even though they never reach the model", () => {
+    it("keeps plain custom entries as sources but charges nothing for them", () => {
         const manager = SessionManager.inMemory("/tmp");
         append(manager, userMessage("visible"));
         const marker = manager.appendCustomEntry("pi-coder:scratchpad", { path: "/tmp/x" });
-        const built = buildSpanSession(manager.getBranch(), "/tmp");
+        const tail = append(manager, userMessage("the tail starts here"));
+        const cut = stageOneSpanEntries(manager.buildSessionProjection(), tail);
 
-        expect(built.copiedEntries).toBe(2);
-        expect(built.sessionManager.getEntry(marker)).toBeDefined();
-        expect(rendered(built.sessionManager.buildSessionContext().messages)).not.toContain(
-            "/tmp/x",
-        );
+        expect(cut.entries.some((entry) => entry.sourceEntry.id === marker)).toBe(true);
+        expect(sizingEntries(cut.entries).some((entry) => entry.id === marker)).toBe(false);
+        const text = rendered(cutMessages(cut));
+        expect(text).toContain("visible");
+        expect(text).not.toContain("/tmp/x");
     });
 
     it("lets the projection drop an entry a null context edit removed", () => {
@@ -171,12 +176,11 @@ describe("stage-1 span transcript", () => {
         manager.appendContextEdit(trigger, null);
         const tail = append(manager, userMessage("the retained tail starts here"));
 
-        const span = stageOneSpanEntries(manager.getBranch(), tail);
-        const built = buildSpanSession(span.entries, "/tmp");
-        const text = rendered(built.sessionManager.buildSessionContext().messages);
+        const span = stageOneSpanEntries(manager.buildSessionProjection(), tail);
+        const text = rendered(cutMessages(span));
 
-        // The raw span keeps the target and the edit; the seed is what applies it, the same way core does.
-        expect(span.entries.some((entry) => entry.id === trigger)).toBe(true);
+        expect(span.entries.some((entry) => entry.sourceEntry.id === trigger)).toBe(true);
+        expect(sizingEntries(span.entries).some((entry) => entry.id === trigger)).toBe(false);
         expect(text).not.toContain("MARKER");
         expect(text).toContain("first request");
         expect(
@@ -199,19 +203,40 @@ describe("stage-1 span transcript", () => {
         );
         const tail = append(manager, userMessage("the retained tail starts here"));
         // The omission lands at turn_end, after the response and after the cut the fold chose.
-        manager.appendContextEdit(trigger, null);
+        const edit = manager.appendContextEdit(trigger, null);
 
-        const span = stageOneSpanEntries(manager.getBranch(), tail);
+        const span = stageOneSpanEntries(manager.buildSessionProjection(), tail);
 
-        // The edit is after the cut, so the span does not contain it by file order; it is reattached and wins.
-        expect(span.entries.some((entry) => entry.id === trigger)).toBe(true);
-        expect(span.entries.some((entry) => entry.id === tail)).toBe(false);
-        expect(span.entries[span.entries.length - 1]?.type).toBe("context_edit");
-
-        const built = buildSpanSession(span.entries, "/tmp");
-        expect(rendered(built.sessionManager.buildSessionContext().messages)).not.toContain(
-            "MARKER",
+        // The projection applies the edit before the span is sliced, so the trigger stays as a source row with no
+        // messages and the edit row itself never enters the span.
+        expect(span.entries.some((entry) => entry.sourceEntry.id === trigger)).toBe(true);
+        expect(span.entries.find((entry) => entry.sourceEntry.id === trigger)?.messages).toEqual(
+            [],
         );
+        expect(span.entries.some((entry) => entry.sourceEntry.id === tail)).toBe(false);
+        expect(span.entries.some((entry) => entry.sourceEntry.id === edit)).toBe(false);
+        expect(rendered(cutMessages(span))).not.toContain("MARKER");
+    });
+
+    it("sizes the resolved message a context edit produced, not the original source row", () => {
+        const manager = SessionManager.inMemory("/tmp");
+        append(manager, userMessage("first request"));
+        const trigger = manager.appendCustomMessageEntry(
+            "pi-coder:continue",
+            "<pi_coder_notice>ORIGINAL</pi_coder_notice>",
+            false,
+        );
+        manager.appendContextEdit(trigger, {
+            content: "<pi_coder_notice>REPLACED</pi_coder_notice>",
+        });
+        const tail = append(manager, userMessage("the tail starts here"));
+        const span = stageOneSpanEntries(manager.buildSessionProjection(), tail);
+
+        const sized = JSON.stringify(
+            sizingEntries(span.entries).filter((entry) => entry.id === trigger),
+        );
+        expect(sized).toContain("REPLACED");
+        expect(sized).not.toContain("ORIGINAL");
     });
 
     it("keeps a compaction entry that is first on the path", () => {
@@ -221,14 +246,20 @@ describe("stage-1 span transcript", () => {
             "nonexistent-entry-id",
             10,
         );
-        append(manager, userMessage("after the checkpoint"));
+        const after = append(manager, userMessage("after the checkpoint"));
+        const projection = manager.buildSessionProjection();
 
-        const built = buildSpanSession(manager.buildContextEntries(), "/tmp");
-        const text = rendered(built.sessionManager.buildSessionContext().messages);
-
-        expect(built.copiedEntries).toBe(2);
+        expect(projection.entries[0]?.sourceEntry.type).toBe("compaction");
+        const uncut = stageOneSpanEntries(projection, "no-such-entry");
+        expect(uncut.cutFound).toBe(false);
+        const text = rendered(cutMessages(uncut));
         expect(text).toContain("solo checkpoint");
         expect(text).toContain("after the checkpoint");
+
+        const cut = stageOneSpanEntries(projection, after);
+        expect(cut.cutFound).toBe(true);
+        expect(cut.entries[0]?.sourceEntry.type).toBe("compaction");
+        expect(rendered(cutMessages(cut))).toContain("solo checkpoint");
     });
 });
 
@@ -237,21 +268,30 @@ describe("stage-1 window", () => {
         const manager = SessionManager.inMemory("/tmp");
         append(manager, userMessage("nothing compacted yet"));
         const entries = manager.getBranch();
+        const projection = manager.buildSessionProjection();
 
         expect(previousFoldWindowStart(entries)).toBeUndefined();
-        expect(stageOneSpanEntries(entries, "no-such-entry").cutFound).toBe(false);
+        expect(stageOneSpanEntries(projection, "no-such-entry").cutFound).toBe(false);
     });
 
-    it("leaves a first fold's span untouched, which is why early folds looked clean", () => {
+    it("keeps a first fold's whole resolved span, since its window starts at the first entry", () => {
         const branch = buildBranch();
         const entries = branch.manager.getBranch();
+        const projection = branch.manager.buildSessionProjection();
 
-        // The only compaction here keeps the very first entry, so the window cannot drop anything: hoisting runs
-        // once either way and one summary is already newest-first. Folds at or beyond two are where the resolved
-        // list and this window part company, which `session-fixture.test.ts` measures on a recorded session.
+        // The only compaction here keeps the very first entry, so the projection drops nothing from that window:
+        // folds at or beyond two are where the resolved view and the raw branch part company, which
+        // `session-fixture.test.ts` measures on a recorded session.
         expect(previousFoldWindowStart(entries)).toBe(branch.first);
-        expect(stageOneSpanEntries(entries, branch.tail).entries).toEqual(
-            spanContextEntries(entries, branch.tail).entries,
+        expect(projection.entries[0]?.sourceEntry.id).toBe(branch.compaction);
+        expect(projection.entries.some((entry) => entry.sourceEntry.id === branch.first)).toBe(
+            true,
         );
+        const cut = stageOneSpanEntries(projection, branch.tail);
+        const tailIndex = projection.entries.findIndex(
+            (entry) => entry.sourceEntry.id === branch.tail,
+        );
+        expect(cut.cutFound).toBe(true);
+        expect(cut.entries).toHaveLength(tailIndex);
     });
 });

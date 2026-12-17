@@ -1,6 +1,6 @@
 ---
 name: pipeline
-description: "Two-stage compaction internals: span construction (stageOneSpanEntries, non-idempotent hoist), request parity (tool_choice, thinking level, sampling params, Date.now stamps), serializer, and the summary/details contract."
+description: "Two-stage compaction internals: projection-based stage-1 span, request parity (tool_choice, thinking level, sampling params), serializer, and the summary/details contract."
 category: architecture
 keep_updated: true
 ---
@@ -18,10 +18,14 @@ fresh `sessionId`, so all of that bulk is billed as fresh input.
 
 ## Stage 1 — native span read
 
-`span-session.ts` copies pi's resolved context entries (`ctx.sessionManager.buildContextEntries()`) truncated at
-`preparation.firstKeptEntryId` into `SessionManager.inMemory(cwd)`, and
-`convertToLlm(spanManager.buildSessionContext().messages)` yields the discarded span as **real message objects** —
-previous checkpoint included, retained tail excluded. The request's system prompt is the one the parent's **last
+`span-session.ts` builds the span from pi's own projection instead of copying entries into a new session.
+`ctx.sessionManager.buildSessionProjection()` returns projected entries (source entry plus resolved messages after
+context edits, newest checkpoint hoisted to index 0, rows older than the previous fold window dropped), and
+`stageOneSpanEntries(projection, firstKeptEntryId)` slices it before the boundary's `sourceEntry.id`.
+`cutMessages(span)` flattens the resolved messages and `convertToLlm(...)` yields the discarded span as **real
+message objects** — previous checkpoint included, retained tail excluded. `sizingEntries(span.entries)` and
+`fileOrderSizingEntries(projection.entries, branch)` map those same projected rows onto `SessionEntry`-shaped rows
+with the resolved messages baked in for the count tiers and ledger. The request's system prompt is the one the parent's **last
 request body** carried; its tool declarations are the `toolsAdded` pi handed to `context_with_system` just before
 that body was serialized. Both are retained in memory (`parentPrompts` / `pendingTools` in `index.ts`);
 `ctx.getSystemPrompt()`, `pi.getActiveTools()` and the span's own replay are only fallbacks, because none of them
@@ -103,69 +107,30 @@ a chars/4 estimate — the reason gap 7's budget should come from the window rat
 
 ## Stage 1's span window (`stageOneSpanEntries`)
 
-pi's resolved context (`buildContextEntries`, `session-manager.js:198`) hoists the **newest** `compaction` entry to
-the front and lets any older summary inside the kept range ride along **at its file position**. That order is
-neither file order nor newest-first, and the hoist is **not idempotent**: hand it back its own output and the
-*last* compaction entry in the list — the older one — takes the front slot.
+`buildSessionProjection` already does what the old hand-built window and seeding did: hoists the newest compaction
+to index 0, drops rows older than the previous fold's `firstKeptEntryId`, applies `context_edit` omissions and
+replacements, and in pi 1.1 emits a summary message only for the index-0 compaction, so an older retained fold row
+contributes no message. `stageOneSpanEntries(projection, firstKeptEntryId)` finds the boundary in
+`projection.entries` by `sourceEntry.id` and slices before it; a missing id returns every projected entry with
+`cutFound: false`. There is no in-memory rebuild any more, so the old double-hoist and missing-checkpoint defects
+cannot recur.
 
-Stage 1 used to build its body through exactly that trap: `spanMessages` sliced pi's **resolved** list at the cut
-and copied it into a fresh in-memory session, so the hoist ran a second time and the older summary jumped to index
-0. With one summary in range (fold 2) hoisting is a no-op, which is why folds 1 and 2 looked clean; with two (fold
-3 onward) the request stops being a prefix of the cached prompt at precisely its second message. Measured cost on
-the run that caught it: `in=41.8k cached=7168` — 83% of a 40k-token stage-1 prompt re-read fresh, every fold.
+`keptEntry` still comes from `buildContextEntries()` (falling back to `getBranch()` when the boundary is not
+context-visible), because only that answers whether the boundary's count survives into the cached prefix.
+`spanEntries` for counting is `sizingEntries(span.entries)`, and the ledger uses
+`fileOrderSizingEntries(projection.entries, branch)` to restore branch position before `headAt`; projected rows
+map to clean `message` entries carrying their resolved messages, dropping rows with no messages (labels, plain
+custom entries, omitted targets).
 
-The fix is to stop feeding an already-hoisted list to a non-idempotent builder.
-`stageOneSpanEntries(branch, firstKeptEntryId)` takes the **file-order window** core itself walks —
-`previousFoldWindowStart` is the newest fold's `firstKeptEntryId`, mirroring `prepareCompaction`'s
-`boundaryStart` — up to the cut, so the hoist runs once on chronological input, reproduces pi's order, and entries
-older than the last fold (which no provider ever cached) leave the span. Two things that look like bugs and are
-not: the wire format drops `timestamp`, so the fresh stamps `appendCompaction` mints are inert for cache alignment
-(`requestShaped` in the fixture test says so), and `keptEntry` still comes from the resolved-or-branch list,
-because only that answers whether the boundary's count survives into the cached prefix.
+`test/modules/compaction/session-fixture.test.ts` pins the projection on real files. `hosted-three-folds.jsonl`
+carries the newest checkpoint at index 0 and the older retained compaction row with no message; a raw branch prefix
+is longer than the projected span, proving the projection's window is load-bearing. `hosted-cut-before-checkpoint`
+cuts inside the retained tail, and pi's hoisted checkpoint still leads the body. Order and membership are both
+invariants, so the assertions compare message identity at each position, not just summary count.
 
-**The same depth-2 signature has a second cause: the window can miss the checkpoint row entirely.** A live body
-begins with the newest checkpoint no matter where its row sits, and the retained tail starts at that row's own
-`firstKeptEntryId` — so when a fold's cut lands inside that retained tail, the chronological window `[previous
-fold's firstKept, cut)` ends *before* the checkpoint row and stage 1 sends a body simply short of the cached front
-message: `at messages[2] ours=assistant/1082c pi=user/11910c`, with everything after aligned one place apart.
-`stageOneSpanEntries` closes it by appending the newest fold row when the slice lacks it — appending, not
-prepending, because the row hoists only when it is last among the fold rows. Seeding keeps its original id, so the
-append also relinks its `parentId` to the span's last entry, and `spanSeedEntries` rebases its `firstKeptEntryId`
-onto the first seeded entry; otherwise pi's context builder would drop the body before the fold. `hosted-three-folds` cannot
-reach this shape (both its fold rows fall inside the window), which is why a second real session became a fixture:
-`hosted-cut-before-checkpoint.jsonl`.
-
-Reading lesson: **an order-only comparison cannot see either defect.** Dropping a leading message leaves an ordered
-subsequence, so alignment passes and only message identity at position 0 and the length differ. Shuffled placement
-and a missing head both surface as `first=messages[2]` and are told apart exactly that way. A flag you cannot
-explain is not a false alarm.
-
-`test/modules/compaction/session-fixture.test.ts` pins this on `hosted-three-folds.jsonl`, whose fold-3 window
-holds two summaries. Seeding the window runs pi's hoist once, so the body aligns with the live request; the window,
-not the entry order, is what keeps it a prefix. Order and membership are both invariants, so the assertions compare
-message identity at each position — the front slot holds *a* summary either way, which is why index alone proves
-nothing.
-
-**pi 1.1.0 change (2026-10-17).** `buildSessionProjection` now emits a summary message only for the `compaction`
-entry at index 0; a retained older compaction contributes no message, so the live body carries **one** summary
-(the newest) instead of one per fold. The non-idempotent hoist is unaffected — feeding the resolved list back still
-makes the *last* compaction take the front slot, and since only index 0 then contributes, the rebuilt body leads
-with the **older** summary. The fixture's `ours`/`live` summary count moved 2→1; the ordering, window, and
-counterfactual assertions all stayed. `session-fixture.test.ts` records the same in its comment.
-
-## A rebuilt Context is not byte-stable (pi stamps `Date.now()`)
-
-`buildSpanSession()` re-appends each entry into an in-memory `SessionManager`, and pi gives a `custom_message`
-entry a fresh timestamp as it goes. Replaying the same session file twice produced message `timestamp` values
-1.5 seconds apart, which varied every downstream cumulative hash. Not a live cache bug, for two independent
-reasons: provider adapters do not serialize `timestamp`, and `prefixVerdict()` folds `requestMessages(payload)` —
-the **body** pi-ai built — rather than the `Context` objects, so the chain compares wire shapes on both sides. That
-asymmetry is why `verified=19/19` was meaningful and is worth preserving if this is ever refactored.
-
-It is still a latent hazard: any adapter that forwarded unknown fields would turn it into a real prefix break at
-that message. So hash a `{ role, content }` projection when a golden value must be stable — see `requestShaped()`
-in the session fixture test — and do not assume the system prompt is the time-varying part:
-`core/system-prompt.js` contains no date.
+Stage 1 no longer re-appends entries into an in-memory session, so the old `custom_message` `Date.now()` timestamp
+re-stamp is gone. Fixture comparisons still project to `{ role, content }` because provider adapters drop
+`timestamp` anyway, not because the projection mints a new one.
 
 ## Request parity
 

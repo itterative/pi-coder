@@ -1,11 +1,16 @@
 import path from "node:path";
 
-import { SessionManager, convertToLlm, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import {
+    buildSessionProjection,
+    SessionManager,
+    convertToLlm,
+    type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 
 import { PI_CODER_EXTENSION_DIR } from "../../../src/common/constants";
 import { countBoundary, countSpanTokens } from "../../../src/modules/compaction/native-request";
-import { spanContextEntries } from "../../../src/modules/compaction/span-session";
+import { sizingEntries, stageOneSpanEntries } from "../../../src/modules/compaction/span-session";
 
 /**
  * The cut-point shapes, stated case by case.
@@ -104,9 +109,11 @@ function danglingIn(entries: SessionEntry[]): string[] {
 
 function censusAt(entries: SessionEntry[], cutIndex: number): Census {
     const kept = entries[cutIndex];
-    const cut = spanContextEntries(entries.slice(0, cutIndex + 1), kept.id);
+    const projection = buildSessionProjection(entries.slice(0, cutIndex + 1));
+    const cut = stageOneSpanEntries(projection, kept.id);
+    const spanEntries = sizingEntries(cut.entries);
     const counted = countSpanTokens({
-        spanEntries: cut.entries,
+        spanEntries,
         keptEntry: kept,
         boundary: countBoundary(entries),
         extraTokens: 0,
@@ -119,7 +126,7 @@ function censusAt(entries: SessionEntry[], cutIndex: number): Census {
         source: counted.source,
         tokens: counted.tokens,
         keptPromptTokens: keptPrompt(kept),
-        anchorTotalTokens: newestTotal(cut.entries),
+        anchorTotalTokens: newestTotal(spanEntries),
     };
 }
 

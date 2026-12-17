@@ -39,8 +39,8 @@ row describes a body that no longer exists and is rejected, counted in `staleAnc
 
 Report bands are four, over these tiers: 5% `exact-cut`, which `src=exact` and `src=exact-anchor` both get — the
 `exact-anchor` label exists without a band of its own — (a disagreement there means the request is *not* the body that
-count describes: check for a fold or model change inside the span; `skippedEnt` is always 0 now that seeding
-loads every entry type), 5% `head-ledger`
+count describes: check for a fold or model change inside the span; `skippedEnt` is always 0 now that the
+projection supplies every entry type), 5% `head-ledger`
 (`--ledger-estimate-skew`), 15% `usage-anchor`, 50% `chars4`. `src=` prints `exact` / `ledger` / `anchor` /
 `chars4` / `unrecorded`, and `stale=` prints only when non-zero. Two bands for one quantity is deliberate: one
 threshold for both would either bury the anchor or cry wolf on the heuristic.
@@ -112,8 +112,8 @@ asserted as equality). Measured 3 of 3 real compactions in `.state/agent-session
 state-root relocation; they are now under `<agent-dir>/pi-coder/agent-sessions/`) cut on an assistant with
 usable usage, for a structural reason: `findCutPoint` snaps forward to the first *valid* cut point at or after the
 entry that crossed the keep budget, and a `toolResult` is not valid (`compaction.js:227-240`) — so a mid-turn
-crossing lands on the assistant that consumed it. `skippedEntries > 0` disqualifies the tier, but seeding loads
-every entry type, so the field is always 0 now.
+crossing lands on the assistant that consumed it. `skippedEntries > 0` disqualifies the tier, but the projection
+supplies every entry type, so the field is always 0 now.
 
 **Retracted: the claim that pi's `keepRecentTokens` is a floor that can only overshoot.** The forward snap can leave
 the retained tail **under** budget when the crossing entry is itself a huge `toolResult` swept into the summary.
@@ -163,10 +163,10 @@ a boundary while unable to evaluate the keep budget is how a repair becomes a re
 - **`tokensBefore` is deliberately left as core's.** It is `estimateContextTokens(buildSessionContext(...))` — the
   whole live context, not "tokens before the cut", despite the name — so a moved boundary does not invalidate it.
   Re-deriving it from the new span would understate the session.
-- **Two source rows are consulted, in order.** `buildContextEntries()` is sliced for the cut point's *id*, but after
-  a fold the old rows disappear from the resolved view; `getBranch()` is consulted for a boundary that only exists
-  there. `spanMessages` prefers the resolved view and falls back to the branch when the chosen id is not
-  context-visible.
+- **Three views answer three questions.** `buildSessionProjection()` supplies the span's resolved messages and the
+  file-ordered sizing rows (`stageOneSpanEntries` slices the projection; `fileOrderSizingEntries` restores branch
+  order); `buildContextEntries()` decides whether the boundary survives into the resolved view, so `keptEntry` is
+  taken from there with `getBranch()` as fallback; `getBranch()` supplies `boundary` and branch order.
 - **Trace and report**: `chosenFirstKeptEntryId` + `proposedFirstKeptEntryId` on the stage-1 attempt, printed as
   `cutMoved=no` / `cutMoved=to:<id>` / `cutMoved=unrecorded` — three states, because "the walk abstained" and "this
   record predates the walk" must not read alike.

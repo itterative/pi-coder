@@ -77,11 +77,11 @@ missing-checkpoint shape: its two fold rows both fall inside the window.
 
 `llamacpp-post-compaction.jsonl` is pi's own output: a 51-entry branch carrying a `compaction` at its tip
 (`firstKeptEntryId: 3162e48e`), with the `custom_message`, `model_change`, and `thinking_level_change` entries no
-hand-built branch in this suite has. `test/modules/compaction/session-fixture.test.ts` replays that tree through the
-span builder and pins what the live run recorded in the trace beside it (28 entries copied, 17 messages, nothing
-skipped — and the replay's `messageCount`/`copiedEntries` must equal the captured `attempt`'s), so the two fixtures
-vouch for each other and a change to slicing, seeding, or message conversion trips the golden head hash
-`2d54d1ca019d4841`. **Slice the branch with `getBranch()`, never `buildContextEntries()`**: the latter answers with pi's
+hand-built branch in this suite has. `test/modules/compaction/session-fixture.test.ts` replays that tree through pi's projection and
+pins what the live run recorded in the trace beside it (28 projected entries, 17 messages, nothing skipped - and the
+replay's `messageCount`/`copiedEntries` must equal the captured `attempt`'s), so the two fixtures vouch for each
+other and a change to projection, slicing, or message conversion trips the golden head hash `2d54d1ca019d4841`.
+**Use `getBranch()`, strip the recorded compaction row, then project**: `buildContextEntries()` answers with pi's
 post-compaction view, which has already folded that history into a summary.
 
 `test/fixtures/compaction-trace.healthy.jsonl` — one real llama.cpp run, **captured raw** (re-recorded 2026-09-06 from a
