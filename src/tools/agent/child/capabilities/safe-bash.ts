@@ -1,16 +1,19 @@
 import {
     isToolCallEventType,
     type BashToolInput,
+    type ExtensionAPI,
     type ExtensionContext,
     type ToolCallEvent,
 } from "@earendil-works/pi-coding-agent";
 
 import { readConfinementFor } from "../../../../modules/sandbox/read-confinement";
+import { createSequentialBashToolDefinition } from "../../../bash/tool";
 import { hasAgentAuthority } from "../../definitions/types";
 import { guardSafeBashCommand, type SafeBashBlock } from "../safe-bash";
 import { createSafeBashConsult } from "../safe-bash-decision";
 import { scratchpadRoots } from "../roots";
 import type { ChildGateRuntime } from "../gates/runtime";
+import type { ChildExtensionRuntime, NamedInlineExtension } from "./index";
 
 /**
  * Read-only Bash inspection, classified by the shared cwd-confinement heuristic.
@@ -18,10 +21,20 @@ import type { ChildGateRuntime } from "../gates/runtime";
  * This unit contributes the `bash` tool; `command-runner` gets it too only because declaring
  * `command-runner` implies `safe-bash` in the declaration layer. The gate that decides *how much* of
  * the tool is usable without asking is selected by the rung, not here.
+ *
+ * The tool is pi-coder's sequential override of pi's built-in bash, so bash calls in a child batch run
+ * in assistant source order rather than concurrently.
  */
 export const SAFE_BASH_UNIT = {
     id: "safe-bash",
     tools: ["bash"],
+    extension: (_runtime: ChildExtensionRuntime): NamedInlineExtension => ({
+        name: "pi-coder-bash-child",
+        hidden: true,
+        factory: (pi: ExtensionAPI) => {
+            pi.registerTool(createSequentialBashToolDefinition());
+        },
+    }),
 } as const;
 
 /**

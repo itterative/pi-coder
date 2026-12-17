@@ -11,6 +11,7 @@ import {
 import { getUserMemoryDirectory } from "../../src/common/constants";
 import type { TodoProgress } from "../../src/modules/todolist/progress";
 import type { ChildProgressTracker } from "../../src/tools/agent/child/progress";
+import { createPiStub } from "../helpers/pi-stub";
 
 /**
  * The capability unit registry: what each capability grants, and the order those grants appear in.
@@ -91,6 +92,20 @@ describe("capability units", () => {
         );
 
         expect(roots).toEqual([memoryRoot]);
+    });
+
+    it("registers safe-bash's bash tool as sequential for a child", () => {
+        const entries = capabilityExtensions(
+            { tracker: trackerStub(), onProgress: vi.fn() },
+            definition(["safe-bash"]),
+        );
+        const entry = entries.find((candidate) => candidate.name === "pi-coder-bash-child");
+        expect(entry).toBeDefined();
+
+        const stub = createPiStub();
+        entry?.factory(stub.pi);
+
+        expect(stub.requireTool("bash").definition.executionMode).toBe("sequential");
     });
 
     it("registers one extension per resource capability, in registry order", () => {

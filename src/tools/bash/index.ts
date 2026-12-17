@@ -16,6 +16,7 @@ import {
 } from "../../common/constants";
 import { getScratchpadPath } from "../../modules/scratchpad";
 import { bashSandboxPrompt } from "./prompt";
+import { createSequentialBashToolDefinition } from "./tool";
 import { setPromptSection } from "../../common/prompt-section";
 import { ALLOWED_COMMAND_ENTRY_TYPE, type AllowedCommandEntry } from "../../common/audit";
 import sandbox from "../../modules/sandbox/bubblewrap";
@@ -208,6 +209,10 @@ async function promptForPermission(options: {
  */
 export default function registerBashToolHook(pi: ExtensionAPI, container?: ContainerState) {
     const isContainerized = (): boolean => container?.active === true;
+
+    // Override pi's built-in bash so any tool batch containing bash runs sequentially. The container
+    // backend re-registers bash with the same mode when it activates.
+    pi.registerTool(createSequentialBashToolDefinition());
 
     // Runtime-local state must not leak into another parent or child extension
     // instance. Remembered rules are still cleared on each session start.

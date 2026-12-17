@@ -52,6 +52,16 @@ function recordingSession() {
 }
 
 describe("container bash tool", () => {
+    it("declares sequential execution mode so a bash batch runs in order", () => {
+        const { session } = recordingSession();
+        const tool = containerBashTool(
+            async () => session,
+            (current) => createContainerBashOperations(current),
+        );
+
+        expect(tool.executionMode).toBe("sequential");
+    });
+
     it("runs a directly allowed command in the container, not on the host", async () => {
         const { session, commands } = recordingSession();
         const localOperations = (): BashOperations => createContainerBashOperations(session);

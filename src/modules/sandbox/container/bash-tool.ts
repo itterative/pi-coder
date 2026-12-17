@@ -4,6 +4,7 @@ import {
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
+import { createSequentialBashToolDefinition } from "../../../tools/bash/tool";
 import type { ContainerSession } from "./client";
 
 /**
@@ -22,7 +23,7 @@ export function containerBashTool(
     sessionFor: (ctx: ExtensionContext) => Promise<ContainerSession>,
     operationsFor: (session: ContainerSession, ctx: ExtensionContext) => BashOperations,
 ): ReturnType<typeof createBashToolDefinition> {
-    const prototype = createBashToolDefinition(process.cwd());
+    const prototype = createSequentialBashToolDefinition();
 
     return {
         ...prototype,
