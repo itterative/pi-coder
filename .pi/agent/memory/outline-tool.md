@@ -34,7 +34,7 @@ client over a unix socket in the state root (`outline-tool/surface.md`). Registe
   (`outline-tool/internals.md`).
 - **No persistent index.** Parsed files live in a disposable cache, so a changed file drops its hits and usage
   index with it; eviction only costs a reparse (`outline-tool/internals.md`).
-- **One registry, one IR.** Ten languages share a single adapter registry and a single `Declaration` IR, so
+- **One registry, one IR.** Every language shares a single adapter registry and a single `Declaration` IR, so
   parser node types never reach an action or the formatter (`outline-tool/internals.md`).
 - **No action guesses.** `usages` is syntactic, `deps` is a file graph, `show` never picks between candidates, and
   a heading is matched as prose. Every filter or detail rule that hid something says so

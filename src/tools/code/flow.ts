@@ -20,7 +20,7 @@ import {
     type PathTargetSpec,
 } from "./discovery";
 import { loadParsedFiles } from "./load";
-import { adapterForLanguage } from "./adapters";
+import { adapterForLanguage, grammarFor } from "./adapters";
 import type { CodeSource } from "./source";
 import { CallTiming } from "./timing";
 import { parseSyntax } from "./tree-sitter";
@@ -88,7 +88,7 @@ const FILE_YIELD_INTERVAL = 16;
  * a line that merely *contains* an identifier and an open paren reads as a fragment of an expression (`.filter((line)`
  * or `filter ?? ""`), while the callee plus its arguments is the unit a reader scans.
  *
- * The call shape comes from the language adapter's `callTargets`, so all ten languages work without a node type
+ * The call shape comes from the language adapter's `callTargets`, so every language works without a node type
  * leaking into this file. A call that sits inside another call's *callee* is dropped (the inner `expect(x)` of
  * `expect(x).toBe(y)`), while a call in another call's arguments is kept: `timing.measure("x", () => work())` is two
  * things the scope does.
@@ -286,13 +286,14 @@ async function scopeCalls(file: ParsedFile, signal?: AbortSignal): Promise<Scope
  */
 async function callsOf(file: ParsedFile, signal?: AbortSignal): Promise<CallSite[]> {
     const adapter = adapterForLanguage(file.language);
+    const grammar = grammarFor(adapter, file.source);
 
-    if (adapter.grammar === undefined) {
+    if (grammar === undefined) {
         return [];
     }
 
     const parseBuffer = adapter.preprocess(file.source);
-    const { tree, root } = await parseSyntax(adapter.grammar, parseBuffer);
+    const { tree, root } = await parseSyntax(grammar, parseBuffer);
     const fields = new Map(adapter.callTargets.map((spec) => [spec.type, spec.field]));
     const found: CallSite[] = [];
 

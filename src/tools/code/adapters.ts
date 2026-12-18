@@ -7,6 +7,7 @@ import { parsePhpFile } from "./php";
 import { parsePythonFile } from "./python";
 import { parseRubyFile } from "./ruby";
 import { parseRustFile } from "./rust";
+import { grammarForSfc, parseSfcFile, preprocessSfc } from "./sfc";
 import type { SupportedLanguage } from "./languages";
 import { neutralizeDialect } from "./preprocess";
 import type { ParsedFile } from "./types";
@@ -30,6 +31,8 @@ export interface CallSiteSpec {
 export interface LanguageAdapter {
     /** Undefined for line-oriented adapters such as Markdown that do not use tree-sitter. */
     grammar?: GrammarId;
+    /** A grammar that depends on the source, as for SFCs whose `<script lang>` selects JS, TS, or TSX. */
+    grammarForSource?(source: string): GrammarId | undefined;
     /** Prepare the parse-only buffer. Implementations must preserve byte offsets and newlines. */
     preprocess(source: string): string;
     parse(source: string, filePath: string): Promise<ParsedFile>;
@@ -157,7 +160,29 @@ const markdownAdapter: LanguageAdapter = {
     callTargets: [],
 };
 
+const svelteAdapter: LanguageAdapter = {
+    preprocess: (source) => preprocessSfc(source, "svelte"),
+    grammarForSource: (source) => grammarForSfc(source, "svelte"),
+    parse: async (source, filePath) => await parseSfcFile(source, filePath, "svelte"),
+    callTargets: SCRIPT_CALLS,
+};
+
+const vueAdapter: LanguageAdapter = {
+    preprocess: (source) => preprocessSfc(source, "vue"),
+    grammarForSource: (source) => grammarForSfc(source, "vue"),
+    parse: async (source, filePath) => await parseSfcFile(source, filePath, "vue"),
+    callTargets: SCRIPT_CALLS,
+};
+
+const astroAdapter: LanguageAdapter = {
+    preprocess: (source) => preprocessSfc(source, "astro"),
+    grammarForSource: (source) => grammarForSfc(source, "astro"),
+    parse: async (source, filePath) => await parseSfcFile(source, filePath, "astro"),
+    callTargets: SCRIPT_CALLS,
+};
+
 const ADAPTERS: Record<SupportedLanguage, LanguageAdapter> = {
+    astro: astroAdapter,
     cpp: cppAdapter,
     csharp: csharpAdapter,
     go: goAdapter,
@@ -169,8 +194,10 @@ const ADAPTERS: Record<SupportedLanguage, LanguageAdapter> = {
     python: pythonAdapter,
     ruby: rubyAdapter,
     rust: rustAdapter,
+    svelte: svelteAdapter,
     tsx: tsxAdapter,
     typescript: typescriptAdapter,
+    vue: vueAdapter,
 };
 
 export function adapterForLanguage(language: string): LanguageAdapter {
@@ -197,7 +224,18 @@ export function preprocessWithAdapter(language: string, source: string): string 
     return adapterForLanguage(language).preprocess(source);
 }
 
-/** Resolve the grammar a language adapter uses. */
-export function grammarForAdapter(language: string): GrammarId | undefined {
-    return adapterForLanguage(language).grammar;
+/** Resolve the grammar for one source through an adapter, honoring source-dependent grammars. */
+export function grammarFor(adapter: LanguageAdapter, source: string): GrammarId | undefined {
+    if (adapter.grammarForSource !== undefined) {
+        return adapter.grammarForSource(source);
+    }
+
+    return adapter.grammar;
+}
+
+/** Resolve the grammar a language adapter uses, optionally for a particular source. */
+export function grammarForAdapter(language: string, source?: string): GrammarId | undefined {
+    const adapter = adapterForLanguage(language);
+
+    return source === undefined ? adapter.grammar : grammarFor(adapter, source);
 }

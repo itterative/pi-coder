@@ -2,6 +2,7 @@
 
 /** The adapters `parseCodeFile` can dispatch to. */
 export type SupportedLanguage =
+    | "astro"
     | "cpp"
     | "csharp"
     | "go"
@@ -13,8 +14,10 @@ export type SupportedLanguage =
     | "python"
     | "ruby"
     | "rust"
+    | "svelte"
     | "tsx"
-    | "typescript";
+    | "typescript"
+    | "vue";
 
 /** Files above this size are listed as skipped instead of parsed. A generated source file can be enormous. */
 export const MAX_FILE_BYTES = 1_000_000;
@@ -72,6 +75,13 @@ const RUBY_EXTENSIONS = new Set([".rb", ".rake", ".gemspec"]);
 
 const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
 
+/** Extension → adapter for the single-file component formats. */
+const SFC_EXTENSION_LANGUAGES = new Map<string, SupportedLanguage>([
+    [".astro", "astro"],
+    [".svelte", "svelte"],
+    [".vue", "vue"],
+]);
+
 /** Directories that never belong in a source navigation result. */
 const IGNORED_DIRECTORIES = new Set([
     ".git",
@@ -108,7 +118,7 @@ export const DEFAULT_IGNORE_GLOBS: readonly string[] = [
  * JSON or SQL file has no map. The list is the registry's, not a guess about the file.
  */
 export const SUPPORTED_LANGUAGE_NAMES =
-    "C/C++, C#, Go, Java, JavaScript/TypeScript, Markdown, PHP, Python, Ruby, and Rust";
+    "C/C++, C#, Go, Java, JavaScript/TypeScript, Markdown, PHP, Python, Ruby, Rust, Svelte, Vue, and Astro";
 
 /** The language label for a supported path, or undefined when the file is not parsed by this tool. */
 export function languageForPath(filePath: string): SupportedLanguage | undefined {
@@ -156,6 +166,12 @@ export function languageForPath(filePath: string): SupportedLanguage | undefined
 
     if (MARKDOWN_EXTENSIONS.has(extension)) {
         return "markdown";
+    }
+
+    const sfcLanguage = SFC_EXTENSION_LANGUAGES.get(extension);
+
+    if (sfcLanguage !== undefined) {
+        return sfcLanguage;
     }
 
     if (HIP_EXTENSIONS.has(extension)) {

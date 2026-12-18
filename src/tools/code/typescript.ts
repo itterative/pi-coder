@@ -4,6 +4,15 @@ import { countParseErrors, parseSyntax } from "./tree-sitter";
 import { stripComments } from "./text";
 import type { Access, Declaration, DeclarationKind, DeclarationRange, ParsedFile } from "./types";
 
+interface TypeScriptParseOptions {
+    /** The parse-only buffer when the source carries non-script markup; offsets stay aligned with `source`. */
+    parseSource?: string;
+    /** The file's language label when a wrapper adapter owns the source, e.g. `svelte` or `vue`. */
+    declarationLanguage?: string;
+    /** Extract Svelte `$: name = value` reactive statements as variable declarations. */
+    svelteReactive?: boolean;
+}
+
 /**
  * JavaScript, TypeScript, and TSX extraction.
  *
@@ -15,15 +24,21 @@ export async function parseTypeScriptFile(
     source: string,
     filePath: string,
     language: "javascript" | "typescript" | "tsx",
+    options: TypeScriptParseOptions = {},
 ): Promise<ParsedFile> {
-    const { root } = await parseSyntax(language, source);
-    const visitor = new TypeScriptVisitor(source, language);
+    const { root } = await parseSyntax(language, options.parseSource ?? source);
+    const declarationLanguage = options.declarationLanguage ?? language;
+    const visitor = new TypeScriptVisitor(
+        source,
+        declarationLanguage,
+        options.svelteReactive === true,
+    );
 
     visitor.visit(root);
 
     return {
         path: filePath,
-        language,
+        language: declarationLanguage,
         size: Buffer.byteLength(source),
         lineCount: visitor.lineCount,
         parseErrors: countParseErrors(root),
@@ -83,7 +98,8 @@ class TypeScriptVisitor {
 
     constructor(
         private readonly source: string,
-        private readonly language: "javascript" | "typescript" | "tsx",
+        private readonly language: string,
+        private readonly svelteReactive = false,
     ) {
         for (let index = 0; index < source.length; index += 1) {
             if (source[index] === "\n") {
@@ -149,6 +165,18 @@ class TypeScriptVisitor {
                 return;
             case "expression_statement":
                 this.visitCallStatement(node, context);
+
+                return;
+            case "labeled_statement":
+                if (this.svelteReactive && context.local !== true) {
+                    this.visitSvelteReactive(node, context);
+
+                    return;
+                }
+
+                if (context.local === true) {
+                    this.visitChildren(node, context);
+                }
 
                 return;
             default:
@@ -490,6 +518,53 @@ class TypeScriptVisitor {
                 });
             }
         }
+    }
+
+    /** A Svelte reactive assignment (`$: doubled = count * 2`) names a variable the template reads. */
+    private visitSvelteReactive(node: SyntaxNode, context: ScopeContext): void {
+        if (context.local === true) {
+            return;
+        }
+
+        const label = node.childForFieldName("label");
+
+        if (label === null || this.textOf(label) !== "$") {
+            return;
+        }
+
+        const body = node.childForFieldName("body");
+        const expression =
+            body === null || body.type !== "expression_statement"
+                ? undefined
+                : namedChildren(body)[0];
+
+        if (expression === undefined || expression.type !== "assignment_expression") {
+            return;
+        }
+
+        const left = expression.childForFieldName("left");
+
+        if (left === null || left.type !== "identifier") {
+            return;
+        }
+
+        const name = cleanName(this.textOf(left));
+        const declaration: Declaration = {
+            kind: "variable",
+            name,
+            qualifiedName: appendQualified(context.scope, name),
+            signature: this.signatureBetween(node.startIndex, node.endIndex),
+            range: this.rangeOf(node.startIndex, node.endIndex),
+            nameRange: this.nameRangeOf(left),
+            docRange: this.docRangeOf(node),
+            paramTypes: [],
+            access: context.access,
+            isDefinition: true,
+            children: [],
+            language: this.language,
+        };
+
+        this.push(declaration, context.parent);
     }
 
     /**

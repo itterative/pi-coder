@@ -95,8 +95,10 @@ entry owns its grammar id, its parse-only preprocessor, its parser, and the call
 Adapters extract the same small `Declaration` model (kind, name, qualified name, ranges, signature, parameter
 types, access, children). It is not an AST and no parser node types leak past an adapter, so digest, search,
 show, usages, and the formatter stay language-neutral. New adapters share `visitor.ts` for ranges, signatures,
-doc-comment adjacency, qualified names, and dedupe. Markdown is the exception to the tree-sitter rule: it has no
-bundled grammar, so `markdown.ts` scans ATX/setext headings and fenced-code boundaries directly.
+doc-comment adjacency, qualified names, and dedupe. Markdown and the SFC formats are the exceptions to the
+tree-sitter rule: Markdown has no bundled grammar, so `markdown.ts` scans ATX/setext headings and fenced-code
+boundaries directly; `sfc.ts` scans Svelte/Vue/Astro blocks and parses their embedded JS/TS through the existing
+visitor.
 
 Supported sources:
 
@@ -108,6 +110,7 @@ Supported sources:
 - Go (`.go`), Rust (`.rs`)
 - Python (`.py`, `.pyi`, `.pyw`), PHP (`.php`, `.phtml`), Ruby (`.rb`, `.rake`, `.gemspec`)
 - Markdown (`.md`, `.markdown`) — ATX/setext headings
+- Svelte (`.svelte`), Vue (`.vue`), and Astro (`.astro`) — embedded script blocks and Astro frontmatter
 
 ### HIP/CUDA preprocessor
 
@@ -180,6 +183,26 @@ output.
   children of that scope (`outer::inner`, `outer::helper`). Plain local variables are not declarations, so a
   local `const value = 1` does not clutter the map; a local `const helper = () => ...` does, because it is a
   callable closure. `show outer::inner` and `usages inner` work through the nested scope.
+
+### Svelte, Vue, and Astro behavior worth knowing
+
+- Svelte and Vue have no bundled tree-sitter grammar, so `sfc.ts` scans their `<script>` blocks (including Vue's
+  `<script setup>` and Svelte's `context="module"` script); Astro adds the leading `---` frontmatter block. The
+  template and style markup is blanked with same-length whitespace, so tree-sitter parses each script at its
+  original byte offsets and every signature, range, and `show` slice comes from the original component.
+- A block's `lang` attribute selects the grammar: `ts`/`typescript` uses `typescript`, `tsx` uses `tsx`, and
+  `js`/`javascript`/`jsx` or no attribute uses `javascript` (Astro frontmatter defaults to `typescript`). Multiple
+  script blocks are parsed separately and merged; an unknown embedded language is skipped rather than parsed as
+  JS or reported as a parse error.
+- Svelte `$: name = value` reactive assignments become `variable` declarations. Template markup — component tags,
+  directives, and `{#if}`/`{#each}` blocks — is not mapped; there is no declaration model for it in the shared
+  IR, and the script is where selectable code symbols live.
+- Vue's top-level `<template>` is skipped as a whole, including nested slot `<template>` tags, so a `<script>`
+  inside markup cannot be mistaken for a top-level script block.
+- `usages` and `flow` parse the combined script buffer with the selected grammar; `deps` scans only script blocks,
+  preserves original line numbers, and probes `.svelte`/`.vue`/`.astro` extensions when resolving imports.
+- Plain React needs no adapter: `.jsx`, `.tsx`, `.js`, and `.ts` already go through the JavaScript/TypeScript
+  grammars and visitors.
 
 ### Java and C#
 
@@ -290,7 +313,7 @@ Ruby's RSpec has the same shape and is not covered yet: `describe … do … end
 `flow` answers what a stretch of code *does*, where `digest` answers where things are and `show` returns one body.
 Rows are **call expressions grouped by callee**, not source lines: a line that merely contains an identifier and an
 open paren is a fragment of an expression (`.filter((line) =>`, `filter ?? ""`), while `callee(args)` is the unit a
-reader scans. The call shape comes from the adapter's `callTargets`, so all ten languages work without a node type
+reader scans. The call shape comes from the adapter's `callTargets`, so every adapter works without a node type
 leaking into `flow.ts`.
 
 ```
@@ -795,6 +818,8 @@ selection, the index layout, and the measured build cost (~10 ms per vector on a
   the extended language set.
 - `test/tools/code/markdown.test.ts` — heading hierarchy, front matter/fence exclusion, digest/search/show, and
   the empty `usages` result.
+- `test/tools/code/sfc.test.ts` — Svelte/Vue/Astro script extraction, Svelte reactive variables, template skipping,
+  original line offsets, digest/show/search/usages/flow, and `.svelte` import resolution.
 - `test/tools/code/offset.test.ts` — whole-block pages, inside-block continuation, beyond-end offsets, and
   end-to-end offset paging for digest/show/search/usages.
 - `test/tools/code/search-body.test.ts` — literal `[body]` rows: evidence lines, occurrence counts, innermost
@@ -803,7 +828,7 @@ selection, the index layout, and the measured build cost (~10 ms per vector on a
   that embeds inline comments.
 - `test/tools/code/chunk-plan.test.ts` — body-chunk planning: structural splits, collapsed children, overlap, cap,
   determinism, and per-chunk content keys.
-- `test/tools/code/deps.test.ts` — import states across all ten languages, dependents, the pattern rejection, comment and
+- `test/tools/code/deps.test.ts` — import states across the language set, dependents, the pattern rejection, comment and
   string-literal exclusion, and dedupe.
 - `test/tools/code/discovery.test.ts` — path-target parsing, prefix stripping, and the pattern-aware discovery cap.
 - `bin/outline.mjs` also accepts `--flag=value`; `server.test.ts` covers it plus repeated `--path` and

@@ -24,7 +24,7 @@ import {
 } from "./format";
 import { DEFAULT_CHAR_LIMIT } from "./languages";
 import { loadParsedFiles } from "./load";
-import { adapterForLanguage, type CallSiteSpec } from "./adapters";
+import { adapterForLanguage, grammarFor, type CallSiteSpec } from "./adapters";
 import { withinLine, withinResolution, withinScope } from "./scope";
 import { outlineCommand } from "./hints";
 import type { CodeSource } from "./source";
@@ -451,7 +451,7 @@ async function usageIndexFor(file: ParsedFile, signal?: AbortSignal): Promise<Us
         return cached;
     }
 
-    if (adapterForLanguage(file.language).grammar === undefined) {
+    if (grammarFor(adapterForLanguage(file.language), file.source) === undefined) {
         return { entries: [], scopes: [] };
     }
 
@@ -470,13 +470,14 @@ export async function buildUsageIndex(file: ParsedFile, signal?: AbortSignal): P
     signal?.throwIfAborted();
 
     const adapter = adapterForLanguage(file.language);
+    const grammar = grammarFor(adapter, file.source);
 
-    if (adapter.grammar === undefined) {
+    if (grammar === undefined) {
         return { entries: [], scopes: [] };
     }
 
     const source = adapter.preprocess(file.source);
-    const { tree, root } = await parseSyntax(adapter.grammar, source);
+    const { tree, root } = await parseSyntax(grammar, source);
 
     try {
         const definitions = definitionMap(file);

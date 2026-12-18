@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { commentSyntaxFor, maskComments, stringRanges } from "./comments";
+import { isSfcLanguage, preprocessSfc } from "./sfc";
 import type { ParsedFile } from "./types";
 
 /**
@@ -54,9 +55,12 @@ export function importsOf(file: ParsedFile): RawImport[] {
     }
 
     const syntax = commentSyntaxFor(file.language);
-    // A commented-out import must not become an edge; line comments are blanked, and offsets are preserved so the
-    // line number reported is the original one.
-    const text = syntax === undefined ? file.source : maskComments(file.source, syntax);
+    // SFC templates are not JS: scan only the embedded script blocks (still at their original offsets), then mask
+    // comments. A commented-out import must not become an edge; offsets are preserved so the line number is too.
+    const base = isSfcLanguage(file.language)
+        ? preprocessSfc(file.source, file.language)
+        : file.source;
+    const text = syntax === undefined ? base : maskComments(base, syntax);
     const imports = extract(file.language, text);
 
     importCache.set(file, imports);
@@ -195,8 +199,22 @@ function pathCandidates(file: ParsedFile, raw: RawImport, index: ResolveIndex): 
     switch (file.language) {
         case "javascript":
         case "typescript":
-        case "tsx": {
-            const extensions = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json"];
+        case "tsx":
+        case "svelte":
+        case "vue":
+        case "astro": {
+            const extensions = [
+                ".ts",
+                ".tsx",
+                ".js",
+                ".jsx",
+                ".mjs",
+                ".cjs",
+                ".svelte",
+                ".vue",
+                ".astro",
+                ".json",
+            ];
             const base = path.resolve(from, specifier);
 
             return [
@@ -441,6 +459,9 @@ function extract(language: string, text: string): RawImport[] {
         case "javascript":
         case "typescript":
         case "tsx":
+        case "svelte":
+        case "vue":
+        case "astro":
             extractJavaScript(text, push);
             break;
         case "cpp":

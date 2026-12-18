@@ -23,7 +23,9 @@ keep_updated: true
   parser, `usages` call sites). Only C++/HIP preprocesses (`preprocess.ts`), blanking qualifiers, launches, macros,
   attributes, and `= {}` defaults with **same-length** replacements; directives are copied verbatim, and `cpp.ts`
   parses that buffer but slices from the original, so offsets and `__global__` survive. Markdown is line-scanned,
-  and a heading's doc text is its own prose (`outline-tool/search.md`).
+  and a heading's doc text is its own prose (`outline-tool/search.md`). Svelte/Vue/Astro (`sfc.ts`) blank template
+  and style markup with same-length whitespace, then parse each embedded script/frontmatter block through the
+  JS/TS visitor; template markup is not mapped, and Svelte `$:` assignments become variables.
 - **The declaration IR is not an AST.** Adapters emit `Declaration` (kind, qualified name, ranges, signature,
   parameter types, access, children) through `visitor.ts`; parser node types never reach an action or the
   formatter. Body walkers also extract inner functions and arrow/function constants (JS/TS), named lambdas (C++),

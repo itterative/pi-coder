@@ -1,4 +1,5 @@
 import { commentRanges, commentSyntaxFor, commentTextIn } from "./comments";
+import { isSfcLanguage, preprocessSfc } from "./sfc";
 import type { ParsedFile } from "./types";
 
 /**
@@ -63,9 +64,13 @@ function extractBlocks(file: ParsedFile): CommentBlock[] {
     const covered = coveredRanges(file);
     const starts = lineStarts(file.source);
     const blocks: CommentBlock[] = [];
+    // SFC template markup is not JS: scan only the embedded script blocks, whose offsets still map to the file.
+    const scanSource = isSfcLanguage(file.language)
+        ? preprocessSfc(file.source, file.language)
+        : file.source;
     let current: { start: number; end: number } | undefined;
 
-    for (const range of commentRanges(file.source, 0, file.source.length, syntax)) {
+    for (const range of commentRanges(scanSource, 0, scanSource.length, syntax)) {
         // An owned comment is already the doc channel of the declaration that owns it.
         if (covered.some(([start, end]) => range.start >= start && range.start < end)) {
             if (current !== undefined) {
