@@ -43,6 +43,7 @@ const ENV_KEYS = [
     "FAKE_LLAMA_DIMS",
     "FAKE_LLAMA_LOG",
     "FAKE_LLAMA_FAIL_START",
+    "LD_LIBRARY_PATH",
 ] as const;
 const saved = new Map<string, string | undefined>();
 
@@ -209,6 +210,35 @@ describe("llama.cpp bundles", () => {
         expect(await hasVulkanDevice(software)).toBe(false);
         expect(await hasVulkanDevice(hardware)).toBe(true);
         expect(await hasVulkanDevice(path.join(dir, "absent"))).toBe(false);
+    });
+
+    it("drops an inherited LD_LIBRARY_PATH for a bundled probe", async () => {
+        const dir = tempDir();
+        const binary = path.join(dir, "llama-server");
+
+        fs.writeFileSync(path.join(dir, "libggml-base.so"), "");
+        fs.writeFileSync(
+            binary,
+            '#!/bin/sh\necho "Available devices:"\nif [ -n "$LD_LIBRARY_PATH" ]; then echo "  Vulkan0: llvmpipe (1 MiB, 1 MiB free)"; else echo "  Vulkan0: AMD Radeon Graphics (RADV GFX1201) (16304 MiB, 953 MiB free)"; fi\n',
+        );
+        fs.chmodSync(binary, 0o755);
+        process.env.LD_LIBRARY_PATH = "/host/gpu-libs";
+
+        expect(await hasVulkanDevice(binary)).toBe(true);
+    });
+
+    it("keeps LD_LIBRARY_PATH for a replacement probe binary", async () => {
+        const dir = tempDir();
+        const binary = path.join(dir, "llama-server");
+
+        fs.writeFileSync(
+            binary,
+            '#!/bin/sh\necho "Available devices:"\nif [ "$LD_LIBRARY_PATH" = "/custom/llama-libs" ]; then echo "  Vulkan0: AMD Radeon Graphics (RADV GFX1201) (16304 MiB, 953 MiB free)"; else echo "  Vulkan0: llvmpipe (1 MiB, 1 MiB free)"; fi\n',
+        );
+        fs.chmodSync(binary, 0o755);
+        process.env.LD_LIBRARY_PATH = "/custom/llama-libs";
+
+        expect(await hasVulkanDevice(binary)).toBe(true);
     });
 
     it("lets the environment replace the binary outright", async () => {

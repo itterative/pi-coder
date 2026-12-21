@@ -170,9 +170,10 @@ rows such as `ROCm0` are ignored) by most free VRAM or from `PI_CODER_OUTLINE_VU
 makes llama.cpp offload to every visible device and split layers across them (`--split-mode layer`), which on a
 multi-GPU machine pipelines the 640 MB model over PCIe and is *slower* than a single card. A CPU server is pinned with
 `-dev none -ngl 0`: `-ngl 0` alone still selects a GPU device and builds the context with its backend, and `-dev CPU`
-is not a valid device name. Bundled binaries are spawned without `LD_LIBRARY_PATH` because it overrides the release's
-`RUNPATH=$ORIGIN`: a host llama.cpp build there would load its GPU backends, mapping `libggml-hip.so` and opening
-`/dev/kfd` even under `-dev none`. Replacement binaries keep the environment. Only linux-x64 has a measured bundle, so other platforms are BM25-only — the ONNX path's
+is not a valid device name. Bundled binaries are probed and spawned without `LD_LIBRARY_PATH` because it overrides
+the release's `RUNPATH=$ORIGIN`: a host llama.cpp build there would inject its GPU backends, making the probe see
+`ROCm0` while hiding `VulkanN`, and mapping `libggml-hip.so` and opening `/dev/kfd` even under `-dev none`.
+Replacement binaries keep the environment. Only linux-x64 has a measured bundle, so other platforms are BM25-only — the ONNX path's
 wasm fallback is gone and cannot come back (llama.cpp has no wasm build).
 
 Consequences that shaped the rest: the model loads **once** instead of once per worker, so a build no longer

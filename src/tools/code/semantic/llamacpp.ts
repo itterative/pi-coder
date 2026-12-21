@@ -146,6 +146,33 @@ function isExecutable(file: string): boolean {
     }
 }
 
+/**
+ * Environment for a llama.cpp child.
+ *
+ * A release bundle relies on `RUNPATH=$ORIGIN` to load the libraries beside its executable, but an inherited
+ * `LD_LIBRARY_PATH` takes precedence. On a machine with another llama.cpp build on that path, the bundle
+ * loads that build's backends instead: the probe sees a `ROCm0` that the cleaned server will not have, and even
+ * `-dev none` maps `libggml-hip.so` and opens `/dev/kfd`. Drop the variable when the binary is a bundle (it ships a
+ * `libggml-base.so` beside the executable) and keep it for a replacement binary, which may need it to find its own
+ * libraries.
+ */
+export function llamaChildEnv(binary: string): NodeJS.ProcessEnv | undefined {
+    const beside = path.dirname(binary);
+    const bundled =
+        fs.existsSync(path.join(beside, "libggml-base.so")) ||
+        fs.existsSync(path.join(beside, "libggml-base.so.1"));
+
+    if (!bundled) {
+        return undefined;
+    }
+
+    const env = { ...process.env };
+
+    delete env.LD_LIBRARY_PATH;
+
+    return env;
+}
+
 /** Device names Mesa uses for its software rasteriser, which is a GPU only in the loosest sense. */
 const SOFTWARE_DEVICES = ["llvmpipe", "swiftshader", "softpipe", "lavapipe"];
 
@@ -208,7 +235,12 @@ export function parseVulkanDevices(text: string): VulkanDevice[] {
     return devices;
 }
 
-/** Ask a Vulkan binary what it can see. Empty for a missing binary, a broken driver, or a software-only list. */
+/**
+ * Ask a Vulkan binary what it can see. Empty for a missing binary, a broken driver, or a software-only list.
+ *
+ * The probe runs with the same environment as the server: an inherited `LD_LIBRARY_PATH` can shadow the bundle's own
+ * backends and hide the Vulkan devices the cleaned server would use.
+ */
 export async function listVulkanDevices(binary: string): Promise<VulkanDevice[]> {
     const run = promisify(execFile);
 
@@ -216,6 +248,7 @@ export async function listVulkanDevices(binary: string): Promise<VulkanDevice[]>
         const { stdout, stderr } = await run(binary, ["--list-devices"], {
             timeout: 30_000,
             maxBuffer: 1 << 20,
+            env: llamaChildEnv(binary),
         });
 
         return parseVulkanDevices(`${stdout}\n${stderr}`);

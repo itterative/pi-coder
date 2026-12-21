@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
-import path from "node:path";
 
+import { llamaChildEnv } from "./llamacpp";
 import { modelProfile } from "./profiles";
 
 /**
@@ -85,32 +85,6 @@ function deviceArgs(options: ServerOptions): string[] {
     }
 
     return [];
-}
-
-/**
- * Environment for the child.
- *
- * A release bundle relies on `RUNPATH=$ORIGIN` to load the libraries beside its executable, but an inherited
- * `LD_LIBRARY_PATH` takes precedence. On a machine with another llama.cpp build on that path, the CPU bundle loads
- * that build's GPU backends instead: even `-dev none` then maps `libggml-hip.so` and opens `/dev/kfd`. Drop the
- * variable when the binary is a bundle (it ships a `libggml-base.so` beside the executable) and keep it for a
- * replacement binary, which may need it to find its own libraries.
- */
-function spawnEnv(binary: string): NodeJS.ProcessEnv | undefined {
-    const beside = path.dirname(binary);
-    const bundled =
-        fs.existsSync(path.join(beside, "libggml-base.so")) ||
-        fs.existsSync(path.join(beside, "libggml-base.so.1"));
-
-    if (!bundled) {
-        return undefined;
-    }
-
-    const env = { ...process.env };
-
-    delete env.LD_LIBRARY_PATH;
-
-    return env;
 }
 
 function threadCount(): number {
@@ -207,7 +181,7 @@ export async function startEmbedServer(options: ServerOptions): Promise<EmbedSer
 
     const child: ChildProcess = spawn(options.binary, args, {
         stdio: ["ignore", "pipe", "pipe"],
-        env: spawnEnv(options.binary),
+        env: llamaChildEnv(options.binary),
     });
     let log = "";
     let disposed = false;
